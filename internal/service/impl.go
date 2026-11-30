@@ -492,7 +492,11 @@ func pullConflicts(root string, local, incoming *usecase.SyncResult) []string {
 			if file.Status != usecase.StatusWouldWrite || (locallyRendered && localStatus != usecase.StatusWouldWrite) {
 				continue
 			}
-			if _, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file.Path))); err == nil {
+			// Stat, not ReadFile: a file that exists but cannot be read (for
+			// example a write-only 0200 output) is still a file this pull would
+			// overwrite, so it must be reported as a conflict. ReadFile fails on
+			// such files and silently drops the protection.
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(file.Path))); err == nil {
 				conflicts = append(conflicts, file.Path)
 			}
 		}

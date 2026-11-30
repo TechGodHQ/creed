@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -19,6 +20,31 @@ func TestPullConflictsProtectsOutputAbsentFromLocalRender(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("user edit\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	incoming := &usecase.SyncResult{Targets: []usecase.TargetResult{{
+		Target: "codex",
+		Files:  []usecase.FileResult{{Path: "AGENTS.md", Status: usecase.StatusWouldWrite}},
+	}}}
+	if got := pullConflicts(root, &usecase.SyncResult{}, incoming); len(got) != 1 || got[0] != "AGENTS.md" {
+		t.Fatalf("pullConflicts() = %v, want [AGENTS.md]", got)
+	}
+}
+
+func TestPullConflictsProtectsUnreadableOutputAbsentFromLocalRender(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not meaningful on Windows")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "AGENTS.md")
+	if err := os.WriteFile(path, []byte("user edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Write-only: the file exists and must be protected, but a read-based
+	// existence check cannot see it.
+	if err := os.Chmod(path, 0o200); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(path, 0o644)
+
 	incoming := &usecase.SyncResult{Targets: []usecase.TargetResult{{
 		Target: "codex",
 		Files:  []usecase.FileResult{{Path: "AGENTS.md", Status: usecase.StatusWouldWrite}},
