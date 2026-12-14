@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/techgodhq/creed/internal/testutil/gitfixture"
 	"github.com/techgodhq/creed/internal/usecase"
 )
 
@@ -647,16 +647,24 @@ func writeLayeredFile(t *testing.T, root, relative, content string) {
 
 func initLayeredGitRepo(t *testing.T, root string) {
 	t.Helper()
-	commands := [][]string{
-		{"git", "init", "-b", "main", root},
-		{"git", "-C", root, "config", "user.name", "Creed Layer Test"},
-		{"git", "-C", root, "config", "user.email", "creed-layer@example.invalid"},
-		{"git", "-C", root, "add", "."},
-		{"git", "-C", root, "commit", "-m", "add layered fixture"},
-	}
-	for _, args := range commands {
-		if output, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v\n%s", strings.Join(args, " "), err, output)
-		}
+	gitfixture.Init(t, root)
+	gitfixture.Run(t, root, "config", "user.name", "Creed Layer Test")
+	gitfixture.Run(t, root, "config", "user.email", "creed-layer@example.invalid")
+	gitfixture.Run(t, root, "add", ".")
+	gitfixture.Run(t, root, "commit", "-m", "add layered fixture")
+}
+
+func TestLayeredGitFixtureIgnoresAmbientHookPath(t *testing.T) {
+	sentinel, marker := gitfixture.SentinelHooks(t)
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_0", sentinel)
+
+	root := t.TempDir()
+	writeLayeredFile(t, root, ".creed/manifest.yaml", "version: 1\n")
+	initLayeredGitRepo(t, root)
+
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("ambient core.hooksPath hook was invoked by the layered git fixture helper")
 	}
 }

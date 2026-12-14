@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
+	"github.com/techgodhq/creed/internal/testutil/gitfixture"
 )
 
 // createBareRepo creates a bare git repo with a .creed/ manifest and skill,
@@ -20,12 +20,10 @@ func createBareRepo(t *testing.T) string {
 
 	// Create a working directory, init the content, then push to a bare repo.
 	workDir := t.TempDir()
-	bareDir := t.TempDir() + "-bare.git"
+	bareDir := filepath.Join(t.TempDir(), "remote.git")
 
 	// Init bare repo.
-	if err := exec.Command("git", "init", "--bare", bareDir).Run(); err != nil {
-		t.Fatalf("git init --bare failed: %v", err)
-	}
+	gitfixture.InitBare(t, bareDir)
 
 	// Create working repo with content.
 	creedDir := filepath.Join(workDir, ".creed")
@@ -55,20 +53,13 @@ skills:
 	}
 
 	// Init and push.
-	for _, args := range [][]string{
-		{"git", "init", workDir},
-		{"git", "-C", workDir, "config", "user.email", "test@test.com"},
-		{"git", "-C", workDir, "config", "user.name", "Test"},
-		{"git", "-C", workDir, "add", "-A"},
-		{"git", "-C", workDir, "commit", "-m", "initial"},
-		{"git", "-C", workDir, "remote", "add", "origin", bareDir},
-		{"git", "-C", workDir, "push", "origin", "HEAD"},
-	} {
-		cmd := exec.Command(args[0], args[1:]...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("command %v failed: %v\n%s", args, err, out)
-		}
-	}
+	gitfixture.Init(t, workDir)
+	gitfixture.Run(t, workDir, "config", "user.email", "test@test.com")
+	gitfixture.Run(t, workDir, "config", "user.name", "Test")
+	gitfixture.Run(t, workDir, "add", "-A")
+	gitfixture.Run(t, workDir, "commit", "-m", "initial")
+	gitfixture.Run(t, workDir, "remote", "add", "origin", bareDir)
+	gitfixture.Run(t, workDir, "push", "origin", "HEAD")
 
 	return bareDir
 }
@@ -95,6 +86,20 @@ func TestGitRemoteCloneAndReadManifest(t *testing.T) {
 	}
 	if m.Skills[0].Name != "code-review" {
 		t.Errorf("expected skill name \"code-review\", got %q", m.Skills[0].Name)
+	}
+}
+
+func TestGitFixturesIgnoreAmbientHookPath(t *testing.T) {
+	sentinel, marker := gitfixture.SentinelHooks(t)
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_0", sentinel)
+
+	bareURL := createBareRepo(t)
+	addCommitToBareRepo(t, bareURL)
+
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("ambient core.hooksPath hook was invoked by a git fixture helper")
 	}
 }
 
@@ -310,16 +315,9 @@ func addCommitToBareRepo(t *testing.T, bareURL string) {
 	workDir := t.TempDir()
 
 	// Clone the bare repo, add a file, commit, push back.
-	for _, args := range [][]string{
-		{"git", "clone", bareURL, workDir},
-		{"git", "-C", workDir, "config", "user.email", "test@test.com"},
-		{"git", "-C", workDir, "config", "user.name", "Test"},
-	} {
-		cmd := exec.Command(args[0], args[1:]...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("command %v failed: %v\n%s", args, err, out)
-		}
-	}
+	gitfixture.Clone(t, bareURL, workDir)
+	gitfixture.Run(t, workDir, "config", "user.email", "test@test.com")
+	gitfixture.Run(t, workDir, "config", "user.name", "Test")
 
 	// Add a new file.
 	newFile := filepath.Join(workDir, "CHANGELOG.md")
@@ -327,16 +325,9 @@ func addCommitToBareRepo(t *testing.T, bareURL string) {
 		t.Fatal(err)
 	}
 
-	for _, args := range [][]string{
-		{"git", "-C", workDir, "add", "-A"},
-		{"git", "-C", workDir, "commit", "-m", "add changelog"},
-		{"git", "-C", workDir, "push", "origin", "HEAD"},
-	} {
-		cmd := exec.Command(args[0], args[1:]...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("command %v failed: %v\n%s", args, err, out)
-		}
-	}
+	gitfixture.Run(t, workDir, "add", "-A")
+	gitfixture.Run(t, workDir, "commit", "-m", "add changelog")
+	gitfixture.Run(t, workDir, "push", "origin", "HEAD")
 }
 
 func TestInjectToken(t *testing.T) {
@@ -426,10 +417,7 @@ func TestGitRemotePinnedCommitCacheWorksOffline(t *testing.T) {
 		t.Skip("skipping git integration test in short mode")
 	}
 	bareURL := createBareRepo(t)
-	output, err := exec.Command("git", "--git-dir", bareURL, "rev-parse", "HEAD").CombinedOutput()
-	if err != nil {
-		t.Fatalf("git rev-parse: %v: %s", err, output)
-	}
+	output := gitfixture.RunBare(t, bareURL, "rev-parse", "HEAD")
 	ref := strings.TrimSpace(string(output))
 	cacheDir := t.TempDir()
 	options := SourceOptions{RemoteURL: bareURL, Ref: ref, CacheDir: cacheDir}
@@ -458,18 +446,11 @@ func TestGitRemoteAnnotatedTagRef(t *testing.T) {
 	}
 	bareURL := createBareRepo(t)
 	workDir := t.TempDir()
-	commands := [][]string{
-		{"git", "clone", bareURL, workDir},
-		{"git", "-C", workDir, "config", "user.name", "Tag Test"},
-		{"git", "-C", workDir, "config", "user.email", "tag@example.invalid"},
-		{"git", "-C", workDir, "tag", "-a", "v1", "-m", "release"},
-		{"git", "-C", workDir, "push", "origin", "refs/tags/v1"},
-	}
-	for _, args := range commands {
-		if output, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v\n%s", strings.Join(args, " "), err, output)
-		}
-	}
+	gitfixture.Clone(t, bareURL, workDir)
+	gitfixture.Run(t, workDir, "config", "user.name", "Tag Test")
+	gitfixture.Run(t, workDir, "config", "user.email", "tag@example.invalid")
+	gitfixture.Run(t, workDir, "tag", "-a", "v1", "-m", "release")
+	gitfixture.Run(t, workDir, "push", "origin", "refs/tags/v1")
 	src := NewSourceWithOptions(SourceOptions{RemoteURL: bareURL, Ref: "v1"})
 	if _, err := src.ReadManifest(context.Background()); err != nil {
 		t.Fatalf("annotated tag read: %v", err)
@@ -515,34 +496,18 @@ func TestGitRemoteNonDefaultBranchAndSHARefs(t *testing.T) {
 	}
 	bareURL := createBareRepo(t)
 	workDir := t.TempDir()
-	for _, args := range [][]string{
-		{"git", "clone", bareURL, workDir},
-		{"git", "-C", workDir, "config", "user.name", "Branch Test"},
-		{"git", "-C", workDir, "config", "user.email", "branch@example.invalid"},
-		{"git", "-C", workDir, "checkout", "-b", "feature-only"},
-	} {
-		if output, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v\n%s", strings.Join(args, " "), err, output)
-		}
-	}
+	gitfixture.Clone(t, bareURL, workDir)
+	gitfixture.Run(t, workDir, "config", "user.name", "Branch Test")
+	gitfixture.Run(t, workDir, "config", "user.email", "branch@example.invalid")
+	gitfixture.Run(t, workDir, "checkout", "-b", "feature-only")
 	featureSkill := filepath.Join(workDir, ".creed", "skills", "code-review.md")
 	if err := os.WriteFile(featureSkill, []byte("# Feature-only branch"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{
-		{"git", "-C", workDir, "add", ".creed/skills/code-review.md"},
-		{"git", "-C", workDir, "commit", "-m", "feature-only context"},
-		{"git", "-C", workDir, "push", "origin", "HEAD:refs/heads/feature-only"},
-	} {
-		if output, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v\n%s", strings.Join(args, " "), err, output)
-		}
-	}
-	output, err := exec.Command("git", "-C", workDir, "rev-parse", "HEAD").CombinedOutput()
-	if err != nil {
-		t.Fatalf("git rev-parse: %v: %s", err, output)
-	}
-	sha := strings.TrimSpace(string(output))
+	gitfixture.Run(t, workDir, "add", ".creed/skills/code-review.md")
+	gitfixture.Run(t, workDir, "commit", "-m", "feature-only context")
+	gitfixture.Run(t, workDir, "push", "origin", "HEAD:refs/heads/feature-only")
+	sha := strings.TrimSpace(string(gitfixture.Run(t, workDir, "rev-parse", "HEAD")))
 	for _, ref := range []string{"feature-only", sha} {
 		src := NewSourceWithOptions(SourceOptions{RemoteURL: bareURL, Ref: ref})
 		skill, readErr := src.ReadSkill(context.Background(), "code-review")

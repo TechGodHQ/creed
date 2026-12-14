@@ -12,6 +12,7 @@ import (
 
 	"github.com/techgodhq/creed/internal/adapters/localfs"
 	"github.com/techgodhq/creed/internal/domain"
+	"github.com/techgodhq/creed/internal/testutil/gitfixture"
 	"github.com/techgodhq/creed/internal/usecase"
 )
 
@@ -553,12 +554,10 @@ func TestPushPublishesCreedDirToGitRemote(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git executable not available")
 	}
+	gitfixture.IsolateProcess(t)
 	root := t.TempDir()
 	remote := filepath.Join(t.TempDir(), "remote.git")
-	gitInit := exec.Command("git", "init", "--bare", remote)
-	if output, err := gitInit.CombinedOutput(); err != nil {
-		t.Fatalf("git init --bare: %v: %s", err, output)
-	}
+	gitfixture.InitBare(t, remote)
 	svc := New(root)
 	ctx := context.Background()
 	if err := svc.Init(ctx, "demo"); err != nil {
@@ -575,10 +574,7 @@ func TestPushPublishesCreedDirToGitRemote(t *testing.T) {
 		t.Fatalf("Push(second) error = %v", err)
 	}
 	verifyDir := filepath.Join(t.TempDir(), "verify")
-	clone := exec.Command("git", "clone", remote, verifyDir)
-	if output, err := clone.CombinedOutput(); err != nil {
-		t.Fatalf("git clone: %v: %s", err, output)
-	}
+	gitfixture.Clone(t, remote, verifyDir)
 	if _, err := os.Stat(filepath.Join(verifyDir, ".creed", "manifest.yaml")); err != nil {
 		t.Fatalf("pushed manifest missing: %v", err)
 	}
