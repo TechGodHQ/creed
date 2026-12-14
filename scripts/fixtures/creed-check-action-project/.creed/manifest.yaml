@@ -1,0 +1,16 @@
+version: 1
+source:
+  type: local
+  path: .creed
+targets:
+  - name: codex
+    enabled: true
+    output_dir: .
+skills:
+  - name: review
+    path: skills/review.md
+config:
+  - name: project
+    path: config/project.md
+  - name: development
+    path: config/development.md
