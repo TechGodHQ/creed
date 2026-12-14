@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	"github.com/techgodhq/creed/internal/adapters/gitremote"
 	"github.com/techgodhq/creed/internal/adapters/localfs"
 	"github.com/techgodhq/creed/internal/service"
+	"github.com/techgodhq/creed/internal/testutil/gitfixture"
 	"github.com/techgodhq/creed/internal/usecase"
 )
 
@@ -131,6 +131,20 @@ func TestGitRemoteSourceEndToEndSyncAllTargets(t *testing.T) {
 		t.Fatalf("git remote sync returned target errors: %#v", result.Targets)
 	}
 	assertAllEnabledTargetFiles(t, root)
+}
+
+func TestSyncGitFixtureIgnoresAmbientHookPath(t *testing.T) {
+	sentinel, marker := gitfixture.SentinelHooks(t)
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+	t.Setenv("GIT_CONFIG_VALUE_0", sentinel)
+
+	root := newFixtureProject(t)
+	initGitRepo(t, root)
+
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("ambient core.hooksPath hook was invoked by the sync git fixture helper")
+	}
 }
 
 func newFixtureProject(t *testing.T) string {
@@ -286,19 +300,9 @@ func onlyTarget(t *testing.T, result *usecase.SyncResult, name string) usecase.T
 
 func initGitRepo(t *testing.T, dir string) {
 	t.Helper()
-	runGit(t, dir, "init", "-b", "main")
-	runGit(t, dir, "config", "user.name", "Creed Test")
-	runGit(t, dir, "config", "user.email", "creed-test@example.invalid")
-	runGit(t, dir, "add", ".creed")
-	runGit(t, dir, "commit", "-m", "add creed fixture")
-}
-
-func runGit(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, string(output))
-	}
+	gitfixture.Init(t, dir)
+	gitfixture.Run(t, dir, "config", "user.name", "Creed Test")
+	gitfixture.Run(t, dir, "config", "user.email", "creed-test@example.invalid")
+	gitfixture.Run(t, dir, "add", ".creed")
+	gitfixture.Run(t, dir, "commit", "-m", "add creed fixture")
 }
