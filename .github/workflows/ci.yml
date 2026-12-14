@@ -89,3 +89,80 @@ jobs:
 
       - name: Run gitleaks
         run: gitleaks detect --source . --verbose --redact
+
+  creed-check-action:
+    name: Creed check action
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: repo/go.mod
+          cache: false
+
+      - name: Prepare disposable fixture project at Creed v0.5.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_bin="${RUNNER_TEMP}/creed-check-tools"
+          mkdir -p "${tool_bin}"
+          GOBIN="${tool_bin}" go install "github.com/techgodhq/creed@v0.5.0"
+          cp -R repo/scripts/fixtures/creed-check-action-project/. .
+          printf 'module example.com/creed-check-fixture\n\ngo 1.26.12\n' > go.mod
+          "${tool_bin}/creed" sync
+          find . -path ./repo -prune -o -type f -print0 | sort -z | xargs -0 sha256sum > "${RUNNER_TEMP}/creed-check-fixture-before.sha256"
+
+      - name: Clean fixture must pass the local action
+        uses: ./repo/.github/actions/creed-check
+        with:
+          creed-version: v0.5.0
+
+      - name: Fixture bytes must be unchanged by the action
+        shell: bash
+        run: |
+          set -euo pipefail
+          find . -path ./repo -prune -o -type f -print0 | sort -z | xargs -0 sha256sum > "${RUNNER_TEMP}/creed-check-fixture-after.sha256"
+          diff -u "${RUNNER_TEMP}/creed-check-fixture-before.sha256" "${RUNNER_TEMP}/creed-check-fixture-after.sha256"
+
+      - name: Quoted argument forwarding tests
+        shell: bash
+        run: bash repo/scripts/test-creed-check-action.sh
+
+      - name: Introduce output drift
+        shell: bash
+        run: printf '\ndrift\n' >> AGENTS.md
+
+      - name: Modified output must fail
+        id: modified
+        continue-on-error: true
+        uses: ./repo/.github/actions/creed-check
+        with:
+          creed-version: v0.5.0
+
+      - name: Assert modified output failed
+        if: steps.modified.outcome != 'failure'
+        shell: bash
+        run: |
+          echo "creed-check did not fail on modified output (outcome: ${{ steps.modified.outcome }})" >&2
+          exit 1
+
+      - name: Remove emitted output
+        shell: bash
+        run: rm AGENTS.md
+
+      - name: Missing output must fail
+        id: missing
+        continue-on-error: true
+        uses: ./repo/.github/actions/creed-check
+        with:
+          creed-version: v0.5.0
+
+      - name: Assert missing output failed
+        if: steps.missing.outcome != 'failure'
+        shell: bash
+        run: |
+          echo "creed-check did not fail on missing output (outcome: ${{ steps.missing.outcome }})" >&2
+          exit 1

@@ -141,6 +141,29 @@ For a noninteractive CI gate:
 creed validate && creed check
 ```
 
+### Composite drift-gate action
+
+After checkout, call the repository-local composite action to install one exact
+released Creed version and run the same non-mutating gate:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: ./.github/actions/creed-check
+  with:
+    creed-version: v0.5.0
+```
+
+`creed-version` is required and must be an exact immutable release tag; mutable
+aliases such as `latest` are rejected. Pass `target: claude` to check a single
+output target; omit it to check every enabled target. The action installs the
+release into an action-private `GOBIN`, so it does not modify the caller's
+project or PATH.
+
+This action is repository-local only. Publishing a tagged or distributed action,
+creating a separate action repository, listing it in Marketplace, and switching
+or repinning Hydra/Iris/Forgejo consumer CI are explicit non-goals and remain
+reserved decisions.
+
 ### Source and command behavior
 
 | Source type | `sync`, `diff`, `validate`, `doctor` | `pull` | `push` |
