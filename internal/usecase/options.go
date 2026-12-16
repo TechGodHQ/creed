@@ -43,3 +43,11 @@ type DiffOptions struct {
 	// targets are compared; a named disabled target is still permitted.
 	Target string `json:"target,omitempty"`
 }
+
+// ImportOptions controls a one-file import of an existing agent-context file.
+type ImportOptions struct {
+	// From is the relative path of the file to adopt. When empty, it defaults
+	// to AGENTS.md. The path must resolve to a regular, non-symlink text file
+	// inside the project root.
+	From string `json:"from,omitempty"`
+}

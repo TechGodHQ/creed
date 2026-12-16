@@ -40,6 +40,7 @@ func GeneratedOperations(s service.Service) []GeneratedOperation {
 		{Descriptor: mustOperation("EnableTarget"), Handler: EnableTargetHTTPHandler(s)},
 		{Descriptor: mustOperation("DisableTarget"), Handler: DisableTargetHTTPHandler(s)},
 		{Descriptor: mustOperation("Pull"), Handler: PullHTTPHandler(s)},
+		{Descriptor: mustOperation("Import"), Handler: ImportHTTPHandler(s)},
 		{Descriptor: mustOperation("Push"), Handler: PushHTTPHandler(s)},
 		{Descriptor: mustOperation("Doctor"), Handler: DoctorHTTPHandler(s)},
 	}
@@ -323,6 +324,25 @@ func PullHTTPHandler(s service.Service) OperationHandler {
 			return nil, err
 		}
 		result, err := s.Pull(ctx, usecase.PullOptions{RemoteURL: req.RemoteURL, DryRun: req.DryRun, Force: req.Force})
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
+	}
+}
+
+type importRequest struct {
+	From string `json:"from,omitempty"`
+}
+
+// ImportHTTPHandler returns the generated HTTP handler for service.Service.Import.
+func ImportHTTPHandler(s service.Service) OperationHandler {
+	return func(ctx context.Context, payload json.RawMessage) (any, error) {
+		var req importRequest
+		if err := decodePayload(payload, &req); err != nil {
+			return nil, err
+		}
+		result, err := s.Import(ctx, usecase.ImportOptions{From: req.From})
 		if err != nil {
 			return nil, err
 		}

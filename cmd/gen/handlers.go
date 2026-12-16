@@ -230,6 +230,22 @@ func runPull(cmd *cobra.Command, s service.Service, args []string) error {
 	return nil
 }
 
+func runImport(cmd *cobra.Command, s service.Service, args []string) error {
+	from, err := stringFlag(cmd, "from")
+	if err != nil {
+		return err
+	}
+	result, err := s.Import(cmd.Context(), usecase.ImportOptions{From: from})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "imported: input %d bytes (%s), rendered %d bytes (%s), equal %t\n", result.InputBytes, result.InputSHA256, result.RenderedBytes, result.RenderedSHA256, result.Equal)
+	if !result.Equal {
+		return diffExitStatus{}
+	}
+	return nil
+}
+
 func runPush(cmd *cobra.Command, s service.Service, args []string) error {
 	remoteURL := positionalInput(args, 0)
 	return s.Push(cmd.Context(), remoteURL)
