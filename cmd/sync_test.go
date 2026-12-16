@@ -287,3 +287,50 @@ config:
 		t.Fatalf("write config: %v", err)
 	}
 }
+
+func TestCheckCommandExitsNonzeroOnOrphanedOutputsAfterTargetDisabled(t *testing.T) {
+	projectDir := t.TempDir()
+	writeTestCreedProject(t, projectDir)
+	executeRootCommandInDir(t, projectDir, "sync", "--target", "claude")
+
+	manifestPath := filepath.Join(projectDir, ".creed", "manifest.yaml")
+	contents, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := strings.Replace(string(contents), "name: claude\n    enabled: true", "name: claude\n    enabled: false", 1)
+	if disabled == string(contents) {
+		t.Fatal("fixture did not disable claude target")
+	}
+	if err := os.WriteFile(manifestPath, []byte(disabled), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := executeRootCommandInDir(t, projectDir, "sync", "--target=")
+	if !strings.Contains(out.String(), "orphaned outputs (retained, not deleted)") || !strings.Contains(out.String(), "CLAUDE.md (target claude disabled)") {
+		t.Fatalf("sync did not report the retained orphaned output:\n%s", out.String())
+	}
+
+	oldWd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(projectDir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(oldWd)
+	var checkOut bytes.Buffer
+	rootCmd.SetOut(&checkOut)
+	rootCmd.SetErr(&checkOut)
+	defer func() {
+		rootCmd.SetOut(os.Stdout)
+		rootCmd.SetErr(os.Stderr)
+		rootCmd.SetArgs(nil)
+	}()
+	rootCmd.SetArgs([]string{"check", "--target="})
+	if err := rootCmd.Execute(); err == nil {
+		t.Fatalf("check exited zero despite retained orphaned output:\n%s", checkOut.String())
+	}
+	if !strings.Contains(checkOut.String(), "--- a/CLAUDE.md") || !strings.Contains(checkOut.String(), "+++ /dev/null") {
+		t.Fatalf("check did not print the orphaned-output removal diff:\n%s", checkOut.String())
+	}
+}

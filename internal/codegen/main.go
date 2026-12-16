@@ -900,7 +900,16 @@ func cliHandlerFunction(method serviceMethod, inputs []methodParam) (string, err
 		fmt.Fprintf(&b, "	if err != nil {\n		return err\n	}\n")
 		fmt.Fprintf(&b, "	for _, targetResult := range result.Targets {\n")
 		fmt.Fprintf(&b, "		if dryRun {\n			fmt.Fprintf(cmd.OutOrStdout(), \"%%s: %%d written, %%d would_write, %%d skipped, %%d failed\\n\", targetResult.Target, targetResult.FilesWritten, targetResult.FilesWouldWrite, targetResult.FilesSkipped, targetResult.FilesFailed)\n			for _, file := range targetResult.Files {\n				fmt.Fprintf(cmd.OutOrStdout(), \"  %%s %%s\\n\", file.Status, file.Path)\n			}\n			continue\n		}\n")
-		fmt.Fprintf(&b, "		fmt.Fprintf(cmd.OutOrStdout(), \"%%s: %%d written, %%d skipped, %%d failed\\n\", targetResult.Target, targetResult.FilesWritten, targetResult.FilesSkipped, targetResult.FilesFailed)\n	}\n")
+		fmt.Fprintf(&b, `		fmt.Fprintf(cmd.OutOrStdout(), "%%s: %%d written, %%d skipped, %%d failed\n", targetResult.Target, targetResult.FilesWritten, targetResult.FilesSkipped, targetResult.FilesFailed)
+	}
+`)
+		fmt.Fprintf(&b, `	if len(result.OrphanedOutputs) > 0 {
+		fmt.Fprintf(cmd.OutOrStdout(), "orphaned outputs (retained, not deleted): %%d\n", len(result.OrphanedOutputs))
+		for _, orphan := range result.OrphanedOutputs {
+			fmt.Fprintf(cmd.OutOrStdout(), "  %%s (target %%s disabled)\n", orphan.Path, orphan.Target)
+		}
+	}
+`)
 		fmt.Fprintf(&b, "	if result.HasErrors() {\n		return fmt.Errorf(\"sync completed with errors\")\n	}\n	return nil\n}\n\n")
 	case "Validate":
 		fmt.Fprintf(&b, "	result, err := s.Validate(%s)\n", callArgs)

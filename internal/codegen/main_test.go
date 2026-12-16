@@ -562,7 +562,13 @@ type FileResult struct {
 }
 
 type SyncResult struct {
-	Targets []TargetResult
+	Targets         []TargetResult
+	OrphanedOutputs []OrphanedOutput
+}
+
+type OrphanedOutput struct {
+	Target string
+	Path   string
 }
 
 func (r *SyncResult) HasErrors() bool { return false }

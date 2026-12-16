@@ -252,3 +252,93 @@ func TestEmitRejectsSymlinkedOwnershipDirectory(t *testing.T) {
 		t.Fatalf("ownership metadata escaped project: %v", err)
 	}
 }
+
+func TestOwnershipRecordsEnumerateExistingRecordedOutputsReadOnly(t *testing.T) {
+	baseDir := t.TempDir()
+	emitter := NewEmitter(baseDir)
+	ownershipDir := filepath.Join(baseDir, ".creed", ".outputs")
+	if err := os.MkdirAll(ownershipDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, paths []string) {
+		t.Helper()
+		data, err := json.Marshal(paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ownershipDir, name), data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("codex.json", []string{"AGENTS.md"})
+	write("claude.json", []string{"CLAUDE.md", "GONE.md", ".claude/skills/review.md"})
+	for _, rel := range []string{"CLAUDE.md", "AGENTS.md", ".claude/skills/review.md"} {
+		path := filepath.Join(baseDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("# "+rel+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := os.ReadFile(filepath.Join(ownershipDir, "claude.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := emitter.OwnershipRecords(context.Background())
+	if err != nil {
+		t.Fatalf("OwnershipRecords error: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("OwnershipRecords returned %d records, want 2: %#v", len(records), records)
+	}
+	if records[0].Target != "claude" || records[1].Target != "codex" {
+		t.Fatalf("records not sorted by target: %#v", records)
+	}
+	if len(records[0].Files) != 2 || records[0].Files[0].Path != ".claude/skills/review.md" || records[0].Files[1].Path != "CLAUDE.md" {
+		t.Fatalf("claude files not sorted or missing path filtered: %#v", records[0].Files)
+	}
+	if string(records[0].Files[0].Content) != "# .claude/skills/review.md\n" {
+		t.Fatalf("content = %q", string(records[0].Files[0].Content))
+	}
+	after, err := os.ReadFile(filepath.Join(ownershipDir, "claude.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("OwnershipRecords rewrote an ownership record")
+	}
+	if _, err := os.Stat(filepath.Join(baseDir, "GONE.md")); !os.IsNotExist(err) {
+		t.Fatal("OwnershipRecords created a recorded but missing path")
+	}
+}
+
+func TestOwnershipRecordsMissingDirectoryReturnsNothing(t *testing.T) {
+	emitter := NewEmitter(t.TempDir())
+	records, err := emitter.OwnershipRecords(context.Background())
+	if err != nil {
+		t.Fatalf("OwnershipRecords error: %v", err)
+	}
+	if len(records) != 0 {
+		t.Fatalf("records = %#v, want none", records)
+	}
+}
+
+func TestOwnershipRecordsRejectsSymlinkedRecord(t *testing.T) {
+	baseDir := t.TempDir()
+	ownershipDir := filepath.Join(baseDir, ".creed", ".outputs")
+	if err := os.MkdirAll(ownershipDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(target, []byte(`[]`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(ownershipDir, "claude.json")); err != nil {
+		t.Fatal(err)
+	}
+	emitter := NewEmitter(baseDir)
+	if _, err := emitter.OwnershipRecords(context.Background()); err == nil {
+		t.Fatal("OwnershipRecords accepted a symlinked ownership record")
+	}
+}

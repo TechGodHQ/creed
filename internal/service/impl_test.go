@@ -1232,3 +1232,64 @@ config: []
 		})
 	}
 }
+
+func TestDoctorReportsOrphanedOutputsAsNonFatalInformation(t *testing.T) {
+	root := t.TempDir()
+	svc := New(root)
+	ctx := context.Background()
+	if err := svc.Init(ctx, "demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Sync(ctx, usecase.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(root, ".creed", "manifest.yaml")
+	contents, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := strings.Replace(string(contents), "name: codex\n      enabled: true", "name: codex\n      enabled: false", 1)
+	if disabled == string(contents) {
+		t.Fatal("fixture did not disable the codex target")
+	}
+	if err := os.WriteFile(manifestPath, []byte(disabled), 0644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.Sync(ctx, usecase.SyncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.OrphanedOutputs) != 1 || result.OrphanedOutputs[0].Target != "codex" || result.OrphanedOutputs[0].Path != "AGENTS.md" {
+		t.Fatalf("sync orphaned summary = %#v, want codex AGENTS.md", result.OrphanedOutputs)
+	}
+	after, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil || string(before) != string(after) {
+		t.Fatalf("orphaned output changed or disappeared: err=%v", err)
+	}
+	report, err := svc.Doctor(ctx)
+	if err != nil {
+		t.Fatalf("Doctor() error = %v", err)
+	}
+	if !report.Drifted {
+		t.Fatalf("Drifted = false, want true for retained orphaned output")
+	}
+	if report.HasErrors() {
+		t.Fatalf("orphan-only drift must be nonfatal; checks = %#v", report.Checks)
+	}
+	found := false
+	for _, check := range report.Checks {
+		if check.Code == "output_drift" && check.Kind == "error" {
+			t.Fatalf("orphan-only drift produced an error-level output_drift check: %#v", check)
+		}
+		if check.Code == "orphaned_output" && check.Kind == "info" && strings.Contains(check.Message, "AGENTS.md") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Doctor() checks = %#v, want informational orphaned_output for AGENTS.md", report.Checks)
+	}
+}

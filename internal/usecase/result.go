@@ -19,6 +19,22 @@ const (
 type SyncResult struct {
 	// Targets contains one TargetResult per target that was synced.
 	Targets []TargetResult
+
+	// OrphanedOutputs lists managed outputs retained on disk whose owning
+	// target is disabled or absent from the manifest. Reporting is nonfatal:
+	// sync never deletes, moves, renames or rewrites these outputs.
+	OrphanedOutputs []OrphanedOutput
+}
+
+// OrphanedOutput identifies a generated output that is retained on disk
+// because its owning target is disabled or absent from the manifest. Creed
+// reports these outputs; it never deletes, moves, renames or rewrites them.
+type OrphanedOutput struct {
+	// Target is the target name recorded in the prior ownership record.
+	Target string
+
+	// Path is the project-relative managed output path.
+	Path string
 }
 
 // TargetResult captures the outcome of syncing a single target.
