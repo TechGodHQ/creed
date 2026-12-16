@@ -924,6 +924,11 @@ func cliHandlerFunction(method serviceMethod, inputs []methodParam) (string, err
 			fmt.Fprintf(&b, "	if result.HasDifferences() {\n		return diffExitStatus{}\n	}\n")
 		}
 		fmt.Fprintf(&b, "	return nil\n}\n\n")
+	case "Import":
+		fmt.Fprintf(&b, "\tresult, err := s.Import(%s)\n", callArgs)
+		fmt.Fprintf(&b, "\tif err != nil {\n\t\treturn err\n\t}\n")
+		fmt.Fprintf(&b, "\tfmt.Fprintf(cmd.OutOrStdout(), \"imported: input %%d bytes (%%s), rendered %%d bytes (%%s), equal %%t\\n\", result.InputBytes, result.InputSHA256, result.RenderedBytes, result.RenderedSHA256, result.Equal)\n")
+		fmt.Fprintf(&b, "\tif !result.Equal {\n\t\treturn diffExitStatus{}\n\t}\n\treturn nil\n}\n\n")
 	case "Watch":
 		fmt.Fprintf(&b, "\treturn runWatchCommand(cmd, s, target, quiet, force, debounce)\n}\n\n")
 	case "AddSkill", "AddConfig":

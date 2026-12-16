@@ -185,6 +185,16 @@ var Operations = []OperationDescriptor{
 		Outputs:       []OutputDescriptor{{Name: "result1", Type: "*usecase.SyncResult"}, {Name: "result2", Type: "error"}},
 	},
 	{
+		MethodName:    "Import",
+		OperationName: "import",
+		Description:   "Import adopts one existing local agent-context file into a fresh Creed\nproject: it copies the file byte-for-byte to .creed/config/imported.md,\nwrites a one-config, no-skills manifest enabling only the agents target,\nand reports the input and rendered byte counts, their SHA-256 hashes and\na byte-equality flag. It never calls Init, never writes init scaffold\nfiles, and fails closed without writing when .creed or the destination\nalready exists or the source path is unsafe. Generated CLI callers exit\nnonzero when parity fails.",
+		CLIName:       "import",
+		MCPName:       "import",
+		HTTPRoute:     "/v1/operations/import",
+		Inputs:        []InputDescriptor{{Name: "from", ExternalName: "from", Type: "string", Kind: "primitive", Required: false, CLIKind: "flag", Help: ""}},
+		Outputs:       []OutputDescriptor{{Name: "result1", Type: "ImportResult"}, {Name: "result2", Type: "error"}},
+	},
+	{
 		MethodName:    "Push",
 		OperationName: "push",
 		Description:   "Push publishes local source changes to the configured remote.",

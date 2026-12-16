@@ -42,6 +42,7 @@ func GeneratedTools(s service.Service) []GeneratedTool {
 		{Spec: EnableTargetToolSpec(), Tool: EnableTargetMCPTool(), Handler: EnableTargetMCPHandler(s)},
 		{Spec: DisableTargetToolSpec(), Tool: DisableTargetMCPTool(), Handler: DisableTargetMCPHandler(s)},
 		{Spec: PullToolSpec(), Tool: PullMCPTool(), Handler: PullMCPHandler(s)},
+		{Spec: ImportToolSpec(), Tool: ImportMCPTool(), Handler: ImportMCPHandler(s)},
 		{Spec: PushToolSpec(), Tool: PushMCPTool(), Handler: PushMCPHandler(s)},
 		{Spec: DoctorToolSpec(), Tool: DoctorMCPTool(), Handler: DoctorMCPHandler(s)},
 	}
@@ -507,6 +508,37 @@ func PullMCPHandler(s service.Service) ToolHandler {
 			return nil, err
 		}
 		result, err := s.Pull(ctx, usecase.PullOptions{RemoteURL: req.RemoteURL, DryRun: req.DryRun, Force: req.Force})
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
+	}
+}
+
+type importRequest struct {
+	From string `json:"from,omitempty"`
+}
+
+// ImportToolSpec returns generated MCP metadata for service.Service.Import.
+func ImportToolSpec() ToolSpec {
+	return ToolSpec{MethodName: "Import", Name: ImportToolName, Description: ImportToolDescription, ParamNames: []string{"from"}}
+}
+
+// ImportMCPTool returns the generated MCP tool definition for service.Service.Import.
+func ImportMCPTool() mcplib.Tool {
+	options := []mcplib.ToolOption{mcplib.WithDescription(ImportToolDescription)}
+	options = append(options, mcplib.WithString("from"))
+	return mcplib.NewTool(ImportToolName, options...)
+}
+
+// ImportMCPHandler returns the generated MCP handler for service.Service.Import.
+func ImportMCPHandler(s service.Service) ToolHandler {
+	return func(ctx context.Context, payload json.RawMessage) (any, error) {
+		var req importRequest
+		if err := decodePayload(payload, &req); err != nil {
+			return nil, err
+		}
+		result, err := s.Import(ctx, usecase.ImportOptions{From: req.From})
 		if err != nil {
 			return nil, err
 		}

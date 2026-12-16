@@ -48,6 +48,16 @@ type Service interface {
 	DisableTarget(ctx context.Context, name string) error
 	// Pull syncs from a git remote source into the service root.
 	Pull(ctx context.Context, opts usecase.PullOptions) (*usecase.SyncResult, error)
+	// Import adopts one existing local agent-context file into a fresh Creed
+	// project: it copies the file byte-for-byte to .creed/config/imported.md,
+	// writes a one-config, no-skills manifest enabling only the agents target,
+	// and reports the input and rendered byte counts, their SHA-256 hashes and
+	// a byte-equality flag. It never calls Init, never writes init scaffold
+	// files, and fails closed without writing when .creed or the destination
+	// already exists or the source path is unsafe. Generated CLI callers exit
+	// nonzero when parity fails.
+	Import(ctx context.Context, opts usecase.ImportOptions) (ImportResult, error)
+
 	// Push publishes local source changes to the configured remote.
 	Push(ctx context.Context, remoteURL string) error
 	// Watch registers a Watcher on the project's canonical .creed/

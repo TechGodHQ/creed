@@ -27,6 +27,7 @@ var ToolSpecs = []ToolSpec{
 	{MethodName: "EnableTarget", Name: EnableTargetToolName, Description: EnableTargetToolDescription, ParamNames: EnableTargetToolParams},
 	{MethodName: "DisableTarget", Name: DisableTargetToolName, Description: DisableTargetToolDescription, ParamNames: DisableTargetToolParams},
 	{MethodName: "Pull", Name: PullToolName, Description: PullToolDescription, ParamNames: PullToolParams},
+	{MethodName: "Import", Name: ImportToolName, Description: ImportToolDescription, ParamNames: ImportToolParams},
 	{MethodName: "Push", Name: PushToolName, Description: PushToolDescription, ParamNames: PushToolParams},
 	{MethodName: "Doctor", Name: DoctorToolName, Description: DoctorToolDescription, ParamNames: DoctorToolParams},
 }
