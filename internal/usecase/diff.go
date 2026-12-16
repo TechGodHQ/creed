@@ -14,12 +14,19 @@ import (
 // DiffResult contains stable unified diffs for selected target outputs.
 type DiffResult struct {
 	Targets []TargetDiff
+
+	// Orphans lists existing recorded outputs whose owning target is disabled
+	// or absent from the manifest and whose path is not desired by any enabled
+	// target. They are reported, never deleted.
+	Orphans []OrphanedOutput
 }
 
-// TargetDiff is the diff for one target.
+// TargetDiff is the diff for one target. Orphaned marks a target entry that
+// exists only because a disabled target's recorded outputs are still on disk.
 type TargetDiff struct {
-	Target string
-	Files  []FileDiff
+	Target   string
+	Files    []FileDiff
+	Orphaned bool
 }
 
 // FileDiff is a unified diff for one output path.
@@ -32,6 +39,18 @@ type FileDiff struct {
 func (r *DiffResult) HasDifferences() bool {
 	for _, target := range r.Targets {
 		if len(target.Files) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// HasEnabledDifferences reports whether any enabled target's output differs.
+// Orphan entries that exist only because a disabled target's recorded outputs
+// remain on disk are report-only and are not enabled-target drift.
+func (r *DiffResult) HasEnabledDifferences() bool {
+	for _, target := range r.Targets {
+		if !target.Orphaned && len(target.Files) > 0 {
 			return true
 		}
 	}
@@ -73,6 +92,13 @@ func (e *SyncEngine) Diff(ctx context.Context, opts DiffOptions) (*DiffResult, e
 		return nil, fmt.Errorf("read configs: %w", err)
 	}
 	result := &DiffResult{Targets: make([]TargetDiff, 0, len(targets))}
+	enabled := make(map[string]struct{}, len(manifest.Targets))
+	for _, config := range manifest.Targets {
+		if config.Enabled {
+			enabled[config.Name] = struct{}{}
+		}
+	}
+	desiredPaths := make(map[string]struct{})
 	for _, config := range targets {
 		target, err := domain.LookupTarget(config.Name)
 		if err != nil {
@@ -94,6 +120,7 @@ func (e *SyncEngine) Diff(ctx context.Context, opts DiffOptions) (*DiffResult, e
 		want, have := map[string][]byte{}, map[string][]byte{}
 		for _, file := range desired {
 			want[file.Path] = file.Content
+			desiredPaths[file.Path] = struct{}{}
 		}
 		for _, file := range existing {
 			have[file.Path] = file.Content
@@ -123,6 +150,36 @@ func (e *SyncEngine) Diff(ctx context.Context, opts DiffOptions) (*DiffResult, e
 			})
 		}
 		result.Targets = append(result.Targets, targetDiff)
+	}
+	// After the enabled-target pass, report remaining outputs recorded by
+	// targets that are disabled or absent from the manifest. This pass is
+	// read-only and is limited to full-project diffs; an explicitly requested
+	// target keeps the existing target-scoped semantics.
+	if opts.Target == "" {
+		orphans, err := e.orphanedOutputs(ctx, enabled, desiredPaths)
+		if err != nil {
+			return nil, fmt.Errorf("enumerate orphaned outputs: %w", err)
+		}
+		if len(orphans) > 0 {
+			result.Orphans = make([]OrphanedOutput, 0, len(orphans))
+			byTarget := make(map[string][]FileDiff)
+			names := make([]string, 0)
+			for _, orphan := range orphans {
+				result.Orphans = append(result.Orphans, OrphanedOutput{Target: orphan.target, Path: orphan.path})
+				if _, seen := byTarget[orphan.target]; !seen {
+					names = append(names, orphan.target)
+				}
+				byTarget[orphan.target] = append(byTarget[orphan.target], FileDiff{
+					Path: orphan.path,
+					Diff: unifiedFileDiff(orphan.path, orphan.content, nil, true, false),
+				})
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				result.Targets = append(result.Targets, TargetDiff{Target: name, Orphaned: true, Files: byTarget[name]})
+			}
+		}
+		sort.Slice(result.Targets, func(i, j int) bool { return result.Targets[i].Target < result.Targets[j].Target })
 	}
 	return result, nil
 }

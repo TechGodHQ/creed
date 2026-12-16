@@ -181,12 +181,32 @@ func (s *Implementation) Doctor(ctx context.Context) (DoctorReport, error) {
 			})
 		} else if diff.HasDifferences() {
 			report.Drifted = true
-			report.Checks = append(report.Checks, DoctorCheck{
-				Kind:    "error",
-				Code:    "output_drift",
-				Message: "generated target output differs from the current Creed source",
-				Detail:  "Run 'creed diff' to inspect changes, then 'creed sync' to update generated output.",
-			})
+			if diff.HasEnabledDifferences() {
+				report.Checks = append(report.Checks, DoctorCheck{
+					Kind:    "error",
+					Code:    "output_drift",
+					Message: "generated target output differs from the current Creed source",
+					Detail:  "Run 'creed diff' to inspect changes, then 'creed sync' to update generated output.",
+				})
+			} else {
+				report.Checks = append(report.Checks, DoctorCheck{
+					Kind:    "info",
+					Code:    "output_drift",
+					Message: "enabled-target output is current; retained orphaned outputs differ",
+					Detail:  "Run 'creed check' to list retained orphaned outputs. Creed never deletes them.",
+				})
+			}
+			// Orphaned outputs are retained on purpose: report them as
+			// nonfatal informational checks so Doctor never fails because of
+			// them. Enabled-target drift keeps the existing error check above.
+			for _, orphan := range diff.Orphans {
+				report.Checks = append(report.Checks, DoctorCheck{
+					Kind:    "info",
+					Code:    "orphaned_output",
+					Message: "orphaned generated output: " + orphan.Path,
+					Detail:  fmt.Sprintf("owning target %q is disabled or absent from the manifest; the file is retained on disk", orphan.Target),
+				})
+			}
 		} else {
 			report.Checks = append(report.Checks, DoctorCheck{
 				Kind:    "info",

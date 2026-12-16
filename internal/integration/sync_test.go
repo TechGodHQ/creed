@@ -306,3 +306,118 @@ func initGitRepo(t *testing.T, dir string) {
 	gitfixture.Run(t, dir, "add", ".creed")
 	gitfixture.Run(t, dir, "commit", "-m", "add creed fixture")
 }
+
+func TestCheckReportsOrphanedOutputsAfterClaudeDisabled(t *testing.T) {
+	root := newFixtureProject(t)
+	ctx := context.Background()
+	if result, err := service.New(root).Sync(ctx, usecase.SyncOptions{}); err != nil || result.HasErrors() {
+		t.Fatalf("initial sync: result=%#v err=%v", result, err)
+	}
+	managed := []string{"CLAUDE.md", ".claude/skills/review.md", ".claude/skills/testing.md"}
+	snapshot := map[string]string{}
+	for _, rel := range append(append([]string{}, managed...), ".creed/.outputs/claude.json") {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s before disabling: %v", rel, err)
+		}
+		snapshot[rel] = string(data)
+	}
+	// A file Creed never recorded under the same output directory is never adopted.
+	writeFile(t, root, ".claude/skills/unrecorded.md", "# handwritten\n")
+	unrecorded, err := os.ReadFile(filepath.Join(root, ".claude", "skills", "unrecorded.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	manifest := filepath.Join(root, ".creed", "manifest.yaml")
+	contents, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := strings.Replace(string(contents), "name: claude\n    enabled: true", "name: claude\n    enabled: false", 1)
+	if disabled == string(contents) {
+		t.Fatal("fixture did not disable claude target")
+	}
+	if err := os.WriteFile(manifest, []byte(disabled), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := service.New(root).Sync(ctx, usecase.SyncOptions{})
+	if err != nil {
+		t.Fatalf("sync after disabling claude: %v", err)
+	}
+	wantOrphans := []usecase.OrphanedOutput{
+		{Target: "claude", Path: ".claude/skills/review.md"},
+		{Target: "claude", Path: ".claude/skills/testing.md"},
+		{Target: "claude", Path: "CLAUDE.md"},
+	}
+	if len(second.OrphanedOutputs) != len(wantOrphans) {
+		t.Fatalf("sync orphaned summary = %#v, want %#v", second.OrphanedOutputs, wantOrphans)
+	}
+	for i, want := range wantOrphans {
+		if second.OrphanedOutputs[i] != want {
+			t.Fatalf("sync orphan[%d] = %#v, want %#v", i, second.OrphanedOutputs[i], want)
+		}
+	}
+	for rel, before := range snapshot {
+		after, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("orphaned output %s was deleted: %v", rel, err)
+		}
+		if string(after) != before {
+			t.Fatalf("orphaned output %s changed bytes", rel)
+		}
+	}
+	neighbor, err := os.ReadFile(filepath.Join(root, ".claude", "skills", "unrecorded.md"))
+	if err != nil || string(neighbor) != string(unrecorded) {
+		t.Fatalf("unrecorded neighbor changed: err=%v", err)
+	}
+
+	check, err := service.New(root).Check(ctx, usecase.DiffOptions{})
+	if err != nil {
+		t.Fatalf("Check() error = %v", err)
+	}
+	if !check.HasDifferences() || check.HasEnabledDifferences() {
+		t.Fatalf("Check() differences=%t enabled=%t, want orphan-only drift", check.HasDifferences(), check.HasEnabledDifferences())
+	}
+	if len(check.Orphans) != len(wantOrphans) {
+		t.Fatalf("check orphans = %#v, want %#v", check.Orphans, wantOrphans)
+	}
+	for i, want := range wantOrphans {
+		if check.Orphans[i] != want {
+			t.Fatalf("check orphan[%d] = %#v, want %#v", i, check.Orphans[i], want)
+		}
+	}
+	foundDiffs := map[string]string{}
+	for _, target := range check.Targets {
+		if !target.Orphaned {
+			continue
+		}
+		for _, file := range target.Files {
+			foundDiffs[file.Path] = file.Diff
+		}
+	}
+	for _, path := range []string{"CLAUDE.md", ".claude/skills/review.md", ".claude/skills/testing.md"} {
+		diff, ok := foundDiffs[path]
+		if !ok || !strings.Contains(diff, "--- a/"+path) || !strings.Contains(diff, "+++ /dev/null") {
+			t.Fatalf("removal diff for %s missing or malformed: %q", path, diff)
+		}
+	}
+	for _, orphan := range check.Orphans {
+		if orphan.Path == "AGENTS.md" || orphan.Path == ".claude/skills/unrecorded.md" || orphan.Path == ".gitattributes" {
+			t.Fatalf("false orphan reported: %#v", orphan)
+		}
+	}
+
+	// A removed file inside a still-enabled target is still normal drift.
+	if err := os.Remove(filepath.Join(root, ".cursor", "rules", "testing.md")); err != nil {
+		t.Fatal(err)
+	}
+	drift, err := service.New(root).Check(ctx, usecase.DiffOptions{})
+	if err != nil {
+		t.Fatalf("Check() after removing enabled-target file: %v", err)
+	}
+	if !drift.HasEnabledDifferences() {
+		t.Fatalf("removed enabled-target file is no longer reported: %#v", drift.Targets)
+	}
+}

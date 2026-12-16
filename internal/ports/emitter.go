@@ -59,6 +59,23 @@ type OutputInventory interface {
 	ExistingFiles(ctx context.Context, target domain.Target, candidates []EmittedFile) ([]ExistingFile, error)
 }
 
+// OwnershipRecord is one prior successful ownership record: the target that
+// emitted the files and the recorded outputs that still exist on disk.
+type OwnershipRecord struct {
+	// Target is the canonical target name that owns the record.
+	Target string
+	// Files contains recorded output paths that still exist on disk, with their
+	// current content. Missing recorded paths are omitted.
+	Files []ExistingFile
+}
+
+// OwnershipInventory is an optional read-only capability used to enumerate
+// ownership records for targets that may no longer be enabled. Implementations
+// must never write, delete or prune while enumerating.
+type OwnershipInventory interface {
+	OwnershipRecords(ctx context.Context) ([]OwnershipRecord, error)
+}
+
 // GeneratedAttributeManager optionally produces the Creed-owned portion of a
 // repository's .gitattributes file for a target's rendered outputs. The
 // returned file preserves user-authored attributes and is included by both sync

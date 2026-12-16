@@ -17,6 +17,7 @@ import (
 // Compile-time assertions for Emitter capabilities.
 var _ ports.TargetEmitter = (*Emitter)(nil)
 var _ ports.OutputInventory = (*Emitter)(nil)
+var _ ports.OwnershipInventory = (*Emitter)(nil)
 
 // Emitter writes synced files to a local filesystem directory.
 // It implements ports.TargetEmitter.
@@ -167,6 +168,91 @@ func (e *Emitter) ownedPaths(target domain.Target) ([]string, error) {
 		paths = append(paths, clean)
 	}
 	return paths, nil
+}
+
+// OwnershipRecords enumerates every prior successful ownership record under
+// .creed/.outputs without writing, deleting or pruning anything. Only recorded
+// paths that still exist as regular files below the project root are returned;
+// symlinked ownership records or symlinked outputs are rejected so enumeration
+// cannot escape the project.
+func (e *Emitter) OwnershipRecords(ctx context.Context) ([]ports.OwnershipRecord, error) {
+	directory, err := e.ownershipDirectory(false)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(directory)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read ownership directory: %w", err)
+	}
+	targets := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		fullPath := filepath.Join(directory, name)
+		info, err := os.Lstat(fullPath)
+		if err != nil {
+			return nil, fmt.Errorf("inspect ownership record %q: %w", name, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("ownership record %q must be a regular non-symlink file", name)
+		}
+		target := strings.TrimSuffix(name, ".json")
+		if target == "" || strings.ContainsAny(target, `/\`) {
+			return nil, fmt.Errorf("invalid ownership record name %q", name)
+		}
+		targets = append(targets, target)
+	}
+	sort.Strings(targets)
+	records := make([]ports.OwnershipRecord, 0, len(targets))
+	for _, target := range targets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		paths, err := e.ownedPaths(domain.Target{Name: target})
+		if err != nil {
+			return nil, fmt.Errorf("read ownership record for target %q: %w", target, err)
+		}
+		sort.Strings(paths)
+		seen := make(map[string]struct{}, len(paths))
+		files := make([]ports.ExistingFile, 0, len(paths))
+		for _, relPath := range paths {
+			if _, duplicate := seen[relPath]; duplicate {
+				continue
+			}
+			seen[relPath] = struct{}{}
+			fullPath, err := e.safeOutputPath(relPath)
+			if err != nil {
+				return nil, fmt.Errorf("resolve recorded output %q: %w", relPath, err)
+			}
+			info, err := os.Lstat(fullPath)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("inspect recorded output %q: %w", relPath, err)
+			}
+			if !info.Mode().IsRegular() {
+				// Directories and non-regular files are not emitted files;
+				// never adopt or recurse into them.
+				continue
+			}
+			data, err := os.ReadFile(fullPath)
+			if err != nil {
+				return nil, fmt.Errorf("read recorded output %q: %w", relPath, err)
+			}
+			files = append(files, ports.ExistingFile{Path: relPath, Content: data})
+		}
+		if len(files) == 0 {
+			continue
+		}
+		records = append(records, ports.OwnershipRecord{Target: target, Files: files})
+	}
+	return records, nil
 }
 
 func cleanOutputPath(path string) (string, error) {

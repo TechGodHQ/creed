@@ -86,6 +86,26 @@ func (e *SyncEngine) Sync(ctx context.Context, opts SyncOptions) (*SyncResult, e
 		result.Targets = append(result.Targets, e.syncTarget(ctx, config, skills, configs, opts))
 	}
 
+	// Report retained orphaned outputs owned by disabled or absent targets.
+	// This summary is nonfatal: a detection failure never fails the sync, and
+	// sync never deletes, moves, renames or rewrites these outputs.
+	if opts.Target == "" {
+		enabled := make(map[string]struct{}, len(manifest.Targets))
+		for _, config := range manifest.Targets {
+			if config.Enabled {
+				enabled[config.Name] = struct{}{}
+			}
+		}
+		if desired, err := e.desiredOutputUnion(ctx, manifest, skills, configs); err == nil {
+			if orphans, err := e.orphanedOutputs(ctx, enabled, desired); err == nil {
+				result.OrphanedOutputs = make([]OrphanedOutput, 0, len(orphans))
+				for _, orphan := range orphans {
+					result.OrphanedOutputs = append(result.OrphanedOutputs, OrphanedOutput{Target: orphan.target, Path: orphan.path})
+				}
+			}
+		}
+	}
+
 	return result, nil
 }
 

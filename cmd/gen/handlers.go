@@ -49,6 +49,12 @@ func runSync(cmd *cobra.Command, s service.Service, args []string) error {
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "%s: %d written, %d skipped, %d failed\n", targetResult.Target, targetResult.FilesWritten, targetResult.FilesSkipped, targetResult.FilesFailed)
 	}
+	if len(result.OrphanedOutputs) > 0 {
+		fmt.Fprintf(cmd.OutOrStdout(), "orphaned outputs (retained, not deleted): %d\n", len(result.OrphanedOutputs))
+		for _, orphan := range result.OrphanedOutputs {
+			fmt.Fprintf(cmd.OutOrStdout(), "  %s (target %s disabled)\n", orphan.Path, orphan.Target)
+		}
+	}
 	if result.HasErrors() {
 		return fmt.Errorf("sync completed with errors")
 	}
