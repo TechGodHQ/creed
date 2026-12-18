@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/mail"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -513,9 +514,18 @@ func pullConflicts(root string, local, incoming *usecase.SyncResult) []string {
 }
 
 // Push publishes local .creed source changes to a git remote using the system
-// git executable. It is intentionally isolated here until a writable git port
-// exists; callers still interact through the stable Service contract.
+// git executable. It delegates to PushWithOptions with the executing
+// repository's configured git identity.
 func (s *Implementation) Push(ctx context.Context, remoteURL string) error {
+	return s.PushWithOptions(ctx, usecase.PushOptions{RemoteURL: remoteURL})
+}
+
+// PushWithOptions publishes local .creed source changes to a git remote using
+// the system git executable. The commit author and committer default to the
+// executing repository's configured git identity; opts.Author overrides only
+// the author. Both identities are resolved before the temporary clone is
+// created, and missing configuration fails closed without a Creed fallback.
+func (s *Implementation) PushWithOptions(ctx context.Context, opts usecase.PushOptions) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -526,6 +536,7 @@ func (s *Implementation) Push(ctx context.Context, remoteURL string) error {
 	if manifest.Source.Type == "layered" || len(manifest.Source.Layers) > 0 {
 		return fmt.Errorf("push is not supported for layered sources; update the shared repository through a pull request")
 	}
+	remoteURL := opts.RemoteURL
 	if remoteURL == "" {
 		remoteURL = manifest.Source.Remote
 	}
@@ -534,6 +545,18 @@ func (s *Implementation) Push(ctx context.Context, remoteURL string) error {
 	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return fmt.Errorf("git executable required for push: %w", err)
+	}
+	committerName, committerEmail, err := s.gitIdentity(ctx)
+	if err != nil {
+		return err
+	}
+	authorName, authorEmail := committerName, committerEmail
+	explicitAuthor := strings.TrimSpace(opts.Author) != ""
+	if explicitAuthor {
+		authorName, authorEmail, err = parsePushAuthor(opts.Author)
+		if err != nil {
+			return err
+		}
 	}
 	tmpDir, err := os.MkdirTemp("", "creed-push-*")
 	if err != nil {
@@ -558,7 +581,16 @@ func (s *Implementation) Push(ctx context.Context, remoteURL string) error {
 	if err := git(ctx, tmpDir, "diff", "--cached", "--quiet"); err == nil {
 		return nil
 	}
-	if err := git(ctx, tmpDir, "-c", "user.name=Creed", "-c", "user.email=creed@techgodhq.dev", "commit", "-m", "sync creed source"); err != nil {
+	commitArgs := []string{
+		"-c", "user.name=" + committerName,
+		"-c", "user.email=" + committerEmail,
+		"commit",
+	}
+	if explicitAuthor {
+		commitArgs = append(commitArgs, "--author="+authorName+" <"+authorEmail+">")
+	}
+	commitArgs = append(commitArgs, "-m", "sync creed source")
+	if err := git(ctx, tmpDir, commitArgs...); err != nil {
 		return err
 	}
 	branch, err := gitOutput(ctx, tmpDir, "branch", "--show-current")
@@ -572,6 +604,39 @@ func (s *Implementation) Push(ctx context.Context, remoteURL string) error {
 		return err
 	}
 	return nil
+}
+
+// gitIdentity resolves the configured git user.name and user.email at the
+// service root. Git may read repository, global or system configuration; the
+// resolved values are used for both the commit author and committer unless an
+// explicit author overrides the author.
+func (s *Implementation) gitIdentity(ctx context.Context) (string, string, error) {
+	name, err := gitOutput(ctx, s.root, "config", "--get", "user.name")
+	if err != nil {
+		return "", "", fmt.Errorf("push requires configured git user.name and user.email at %s: %w", s.root, err)
+	}
+	email, err := gitOutput(ctx, s.root, "config", "--get", "user.email")
+	if err != nil {
+		return "", "", fmt.Errorf("push requires configured git user.name and user.email at %s: %w", s.root, err)
+	}
+	name = strings.TrimSpace(name)
+	email = strings.TrimSpace(email)
+	if name == "" || email == "" {
+		return "", "", fmt.Errorf("push requires configured git user.name and user.email at %s", s.root)
+	}
+	return name, email, nil
+}
+
+// parsePushAuthor parses an explicit commit author in "Name <email>" form.
+func parsePushAuthor(value string) (string, string, error) {
+	address, err := mail.ParseAddress(strings.TrimSpace(value))
+	if err != nil {
+		return "", "", fmt.Errorf("push author must be in \"Name <email>\" form: %w", err)
+	}
+	if strings.TrimSpace(address.Name) == "" {
+		return "", "", fmt.Errorf("push author must include a display name in \"Name <email>\" form")
+	}
+	return address.Name, address.Address, nil
 }
 
 func git(ctx context.Context, dir string, args ...string) error {

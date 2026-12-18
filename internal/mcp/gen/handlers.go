@@ -44,6 +44,7 @@ func GeneratedTools(s service.Service) []GeneratedTool {
 		{Spec: PullToolSpec(), Tool: PullMCPTool(), Handler: PullMCPHandler(s)},
 		{Spec: ImportToolSpec(), Tool: ImportMCPTool(), Handler: ImportMCPHandler(s)},
 		{Spec: PushToolSpec(), Tool: PushMCPTool(), Handler: PushMCPHandler(s)},
+		{Spec: PushWithOptionsToolSpec(), Tool: PushWithOptionsMCPTool(), Handler: PushWithOptionsMCPHandler(s)},
 		{Spec: DoctorToolSpec(), Tool: DoctorMCPTool(), Handler: DoctorMCPHandler(s)},
 	}
 }
@@ -570,6 +571,38 @@ func PushMCPHandler(s service.Service) ToolHandler {
 			return nil, err
 		}
 		if err := s.Push(ctx, req.RemoteURL); err != nil {
+			return nil, err
+		}
+		return okResponse{OK: true}, nil
+	}
+}
+
+type pushWithOptionsRequest struct {
+	RemoteURL string `json:"remote_url,omitempty"`
+	Author    string `json:"author,omitempty"`
+}
+
+// PushWithOptionsToolSpec returns generated MCP metadata for service.Service.PushWithOptions.
+func PushWithOptionsToolSpec() ToolSpec {
+	return ToolSpec{MethodName: "PushWithOptions", Name: PushWithOptionsToolName, Description: PushWithOptionsToolDescription, ParamNames: []string{"remote_url", "author"}}
+}
+
+// PushWithOptionsMCPTool returns the generated MCP tool definition for service.Service.PushWithOptions.
+func PushWithOptionsMCPTool() mcplib.Tool {
+	options := []mcplib.ToolOption{mcplib.WithDescription(PushWithOptionsToolDescription)}
+	options = append(options, mcplib.WithString("remote_url"))
+	options = append(options, mcplib.WithString("author"))
+	return mcplib.NewTool(PushWithOptionsToolName, options...)
+}
+
+// PushWithOptionsMCPHandler returns the generated MCP handler for service.Service.PushWithOptions.
+func PushWithOptionsMCPHandler(s service.Service) ToolHandler {
+	return func(ctx context.Context, payload json.RawMessage) (any, error) {
+		var req pushWithOptionsRequest
+		if err := decodePayload(payload, &req); err != nil {
+			return nil, err
+		}
+		if err := s.PushWithOptions(ctx, usecase.PushOptions{RemoteURL: req.RemoteURL, Author: req.Author}); err != nil {
 			return nil, err
 		}
 		return okResponse{OK: true}, nil

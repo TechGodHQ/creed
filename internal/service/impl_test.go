@@ -555,7 +555,7 @@ func TestPushPublishesCreedDirToGitRemote(t *testing.T) {
 		t.Skip("git executable not available")
 	}
 	gitfixture.IsolateProcess(t)
-	root := t.TempDir()
+	root := initPushGitRoot(t, "Push Fixture", "push-fixture@example.invalid")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	gitfixture.InitBare(t, remote)
 	svc := New(root)
@@ -566,12 +566,23 @@ func TestPushPublishesCreedDirToGitRemote(t *testing.T) {
 	if err := svc.Push(ctx, remote); err != nil {
 		t.Fatalf("Push() error = %v", err)
 	}
+	// A second push with no source changes is a no-op and never creates a
+	// second commit.
+	if err := svc.Push(ctx, remote); err != nil {
+		t.Fatalf("Push(no change) error = %v", err)
+	}
+	if got := bareCommitCount(t, remote); got != "1" {
+		t.Fatalf("commit count after no-change push = %q, want 1", got)
+	}
 	if err := svc.AddSkill(ctx, "review", "skills/review.md"); err != nil {
 		t.Fatalf("AddSkill() error = %v", err)
 	}
 	writeSkill(t, root, "review", "# Review\n")
 	if err := svc.Push(ctx, remote); err != nil {
 		t.Fatalf("Push(second) error = %v", err)
+	}
+	if got := bareCommitCount(t, remote); got != "2" {
+		t.Fatalf("commit count after changed push = %q, want 2", got)
 	}
 	verifyDir := filepath.Join(t.TempDir(), "verify")
 	gitfixture.Clone(t, remote, verifyDir)
@@ -581,6 +592,130 @@ func TestPushPublishesCreedDirToGitRemote(t *testing.T) {
 	if got := mustRead(t, filepath.Join(verifyDir, ".creed", "skills", "review.md")); got != "# Review\n" {
 		t.Fatalf("pushed skill = %q, want review skill", got)
 	}
+	if got, want := commitIdentity(t, verifyDir), "Push Fixture\npush-fixture@example.invalid\nPush Fixture\npush-fixture@example.invalid"; got != want {
+		t.Fatalf("pushed commit identity = %q, want %q", got, want)
+	}
+}
+
+func TestPushWithOptionsExplicitAuthorOverridesAuthorOnly(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git executable not available")
+	}
+	gitfixture.IsolateProcess(t)
+	root := initPushGitRoot(t, "Committer Fixture", "committer-fixture@example.invalid")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	gitfixture.InitBare(t, remote)
+	svc := New(root)
+	ctx := context.Background()
+	if err := svc.Init(ctx, "demo"); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	err := svc.PushWithOptions(ctx, usecase.PushOptions{
+		RemoteURL: remote,
+		Author:    "Override Author <override@example.invalid>",
+	})
+	if err != nil {
+		t.Fatalf("PushWithOptions() error = %v", err)
+	}
+	verifyDir := filepath.Join(t.TempDir(), "verify")
+	gitfixture.Clone(t, remote, verifyDir)
+	if got, want := commitIdentity(t, verifyDir), "Override Author\noverride@example.invalid\nCommitter Fixture\ncommitter-fixture@example.invalid"; got != want {
+		t.Fatalf("pushed commit identity = %q, want %q", got, want)
+	}
+}
+
+func TestPushWithOptionsMissingIdentityFailsBeforeRemoteContact(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git executable not available")
+	}
+	gitfixture.IsolateProcess(t)
+	root := t.TempDir()
+	svc := New(root)
+	ctx := context.Background()
+	if err := svc.Init(ctx, "demo"); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	// The remote path does not exist: an identity error proves the failure
+	// happened before any clone or remote contact.
+	err := svc.PushWithOptions(ctx, usecase.PushOptions{
+		RemoteURL: filepath.Join(t.TempDir(), "does-not-exist.git"),
+	})
+	if err == nil {
+		t.Fatal("PushWithOptions() error = nil, want missing-identity error")
+	}
+	for _, want := range []string{"user.name", "user.email"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("PushWithOptions() error = %v, want %s guidance", err, want)
+		}
+	}
+}
+
+func TestPushWithOptionsRejectsMalformedAuthorBeforeClone(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git executable not available")
+	}
+	gitfixture.IsolateProcess(t)
+	root := initPushGitRoot(t, "Push Fixture", "push-fixture@example.invalid")
+	svc := New(root)
+	ctx := context.Background()
+	if err := svc.Init(ctx, "demo"); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	err := svc.PushWithOptions(ctx, usecase.PushOptions{
+		RemoteURL: filepath.Join(t.TempDir(), "does-not-exist.git"),
+		Author:    "not-an-address",
+	})
+	if err == nil || !strings.Contains(err.Error(), "Name <email>") {
+		t.Fatalf("PushWithOptions() error = %v, want bounded author-format error", err)
+	}
+}
+
+func TestPushWithOptionsRejectsLayeredSources(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".creed"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `version: 1
+source:
+  type: layered
+  path: .creed
+  layers:
+    - name: org
+      type: git
+      remote: https://example.invalid/org.git
+      path: .creed
+targets: []
+skills: []
+config: []
+`
+	if err := os.WriteFile(filepath.Join(root, ".creed", "manifest.yaml"), []byte(manifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := New(root).PushWithOptions(context.Background(), usecase.PushOptions{
+		RemoteURL: filepath.Join(t.TempDir(), "remote.git"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "push is not supported for layered sources") {
+		t.Fatalf("PushWithOptions() error = %v, want layered-source rejection", err)
+	}
+}
+
+func initPushGitRoot(t *testing.T, name, email string) string {
+	t.Helper()
+	root := t.TempDir()
+	gitfixture.Init(t, root)
+	gitfixture.Run(t, root, "config", "user.name", name)
+	gitfixture.Run(t, root, "config", "user.email", email)
+	return root
+}
+
+func bareCommitCount(t *testing.T, remote string) string {
+	t.Helper()
+	return strings.TrimSpace(string(gitfixture.RunBare(t, remote, "rev-list", "--count", "HEAD")))
+}
+
+func commitIdentity(t *testing.T, repo string) string {
+	t.Helper()
+	return strings.TrimSpace(string(gitfixture.Run(t, repo, "log", "-1", "--format=%an%n%ae%n%cn%n%ce")))
 }
 
 func writeProjectConfig(t *testing.T, root string) {
