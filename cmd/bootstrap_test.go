@@ -60,12 +60,6 @@ func (r *recordingTransport) record(endpoint *gittransport.Endpoint, auth gittra
 	r.calls = append(r.calls, transportCall{endpoint: url, auth: auth})
 }
 
-func (r *recordingTransport) reset() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.calls = nil
-}
-
 func (r *recordingTransport) count() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
