@@ -1293,3 +1293,204 @@ func TestDoctorReportsOrphanedOutputsAsNonFatalInformation(t *testing.T) {
 		t.Fatalf("Doctor() checks = %#v, want informational orphaned_output for AGENTS.md", report.Checks)
 	}
 }
+
+// countExactLines counts lines that equal want, ignoring CRLF terminators.
+func countExactLines(content, want string) int {
+	count := 0
+	for _, line := range strings.Split(content, "\n") {
+		if strings.TrimSuffix(line, "\r") == want {
+			count++
+		}
+	}
+	return count
+}
+
+func TestInitAppendsGitignoreIgnoreRule(t *testing.T) {
+	root := t.TempDir()
+	svc := New(root)
+	ctx := context.Background()
+
+	if err := svc.Init(ctx, "demo"); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	gitignore := mustRead(t, filepath.Join(root, ".gitignore"))
+	if got := countExactLines(gitignore, gitignoreOutputRule); got != 1 {
+		t.Fatalf("gitignore rule count = %d, want 1; content = %q", got, gitignore)
+	}
+
+	if err := svc.Init(ctx, "demo"); err != nil {
+		t.Fatalf("second Init() error = %v", err)
+	}
+	if got := countExactLines(mustRead(t, filepath.Join(root, ".gitignore")), gitignoreOutputRule); got != 1 {
+		t.Fatalf("gitignore rule count after second Init = %d, want 1", got)
+	}
+}
+
+func TestInitGitignorePreservesExistingBytes(t *testing.T) {
+	ruleLine := gitignoreOutputRule + "\n"
+	cases := []struct {
+		name     string
+		original string
+		want     string
+	}{
+		{"trailing newline", "# custom\nbuild/\n", "# custom\nbuild/\n" + ruleLine},
+		{"missing trailing newline", "# custom\nbuild/", "# custom\nbuild/\n" + ruleLine},
+		{"rule already present", "# custom\n" + ruleLine, "# custom\n" + ruleLine},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(tc.original), 0644); err != nil {
+				t.Fatal(err)
+			}
+			svc := New(root)
+			ctx := context.Background()
+			if err := svc.Init(ctx, "demo"); err != nil {
+				t.Fatalf("Init() error = %v", err)
+			}
+			if got := mustRead(t, filepath.Join(root, ".gitignore")); got != tc.want {
+				t.Fatalf(".gitignore = %q, want %q", got, tc.want)
+			}
+			if err := svc.Init(ctx, "demo"); err != nil {
+				t.Fatalf("second Init() error = %v", err)
+			}
+			if got := mustRead(t, filepath.Join(root, ".gitignore")); got != tc.want {
+				t.Fatalf(".gitignore after second Init = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInitGitignoreDoesNotFollowSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation is not reliably available on Windows")
+	}
+	root := t.TempDir()
+	target := filepath.Join(t.TempDir(), "shared-gitignore")
+	targetContent := "# user-owned ignore file\n"
+	if err := os.WriteFile(target, []byte(targetContent), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(root)
+	if err := svc.Init(context.Background(), "demo"); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	if got := mustRead(t, target); got != targetContent {
+		t.Fatalf("symlink target modified: got %q, want %q", got, targetContent)
+	}
+	info, err := os.Lstat(filepath.Join(root, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf(".gitignore is no longer a symlink after Init")
+	}
+}
+
+func TestValidateUnreferencedSourceWarnings(t *testing.T) {
+	root := t.TempDir()
+	svc := New(root)
+	ctx := context.Background()
+	if err := svc.Init(ctx, "demo"); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	for path, content := range map[string]string{
+		".creed/config/orphan-template.md": "# Old template\n",
+		".creed/skills/legacy.md":          "# Legacy skill\n",
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := svc.Validate(ctx)
+	if err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	if !result.Valid {
+		t.Fatalf("Validate() errors = %#v, want warnings only", result.Errors)
+	}
+	var paths []string
+	for _, diagnostic := range result.Warnings {
+		if diagnostic.Code == "unreferenced_source" {
+			paths = append(paths, diagnostic.Path)
+		}
+	}
+	want := []string{".creed/config/orphan-template.md", ".creed/skills/legacy.md"}
+	if len(paths) != len(want) {
+		t.Fatalf("unreferenced_source paths = %#v, want %#v", paths, want)
+	}
+	for i := range want {
+		if paths[i] != want[i] {
+			t.Fatalf("unreferenced_source paths = %#v, want %#v", paths, want)
+		}
+	}
+}
+
+func TestValidateUnreferencedDirectorySkillSupportFilesSilent(t *testing.T) {
+	root := writeSkillProject(t, `version: 1
+source:
+  type: local
+  path: .creed
+targets:
+  - name: claude
+    enabled: true
+    output_dir: .
+skills:
+  - name: techgodhq
+    path: skills/techgodhq
+config: []
+`, map[string]string{
+		".creed/skills/techgodhq/SKILL.md":          "---\nname: techgodhq\ndescription: Org procedures.\n---\n# Org\n",
+		".creed/skills/techgodhq/references/git.md": "# Git\n",
+		".creed/skills/techgodhq/templates/pr.md":   "# PR\n",
+	})
+	result, err := New(root).Validate(context.Background())
+	if err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	for _, diagnostic := range result.Warnings {
+		if diagnostic.Code == "unreferenced_source" {
+			t.Fatalf("registered directory-skill support file reported as unreferenced: %#v", diagnostic)
+		}
+	}
+}
+
+func TestSyncCleanStatusAfterInit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git executable not available")
+	}
+	gitfixture.IsolateProcess(t)
+	root := t.TempDir()
+	gitfixture.Init(t, root)
+	gitfixture.Run(t, root, "config", "user.name", "Creed Test")
+	gitfixture.Run(t, root, "config", "user.email", "creed-test@example.invalid")
+
+	svc := New(root)
+	ctx := context.Background()
+	if err := svc.Init(ctx, "demo"); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	if _, err := svc.Sync(ctx, usecase.SyncOptions{}); err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	gitfixture.Run(t, root, "add", "-A")
+	gitfixture.Run(t, root, "commit", "-m", "creed setup")
+
+	for i := 0; i < 2; i++ {
+		if _, err := svc.Sync(ctx, usecase.SyncOptions{}); err != nil {
+			t.Fatalf("Sync() run %d error = %v", i+1, err)
+		}
+	}
+	if status := strings.TrimSpace(string(gitfixture.Run(t, root, "status", "--porcelain"))); status != "" {
+		t.Fatalf("git status --porcelain after idempotent sync = %q, want empty", status)
+	}
+}

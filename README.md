@@ -101,7 +101,11 @@ creed disable-target aider
 ```
 
 `creed init` is non-destructive: rerunning it creates missing starter files but
-does not overwrite existing `.creed/` content.
+does not overwrite existing `.creed/` content. It also appends the root-anchored
+`/.creed/.outputs/` rule to the project's `.gitignore` when that rule is absent,
+so sync ownership state stays untracked. Existing `.gitignore` bytes are
+preserved, the rule is written at most once, and a symlinked `.gitignore` is
+never modified.
 
 By default, `creed init` creates:
 
@@ -333,6 +337,12 @@ engine renders those descriptors instead of inferring behavior from filenames.
 - `validate` also warns when declared skills have no enabled target with a
   skill output (for example a skills-only source with just the `agents`
   target enabled) — previously that combination was a silent no-op.
+- `validate` emits nonfatal `unreferenced_source` warnings for regular files
+  under the local `.creed/config/` or `.creed/skills/` tree that the manifest
+  does not declare. Files inside a registered directory-shaped skill's support
+  tree are covered by that skill entry. Warnings are sorted by project-relative
+  path and never fail the validation; declare the file in the manifest or
+  remove it to resolve the warning.
 - Target-specific config outputs are rendered by explicit per-target renderers.
   Aider receives `.aider.conf.yml` pointing Aider at `CONVENTIONS.md`, plus the
   separate `CONVENTIONS.md` context file.
