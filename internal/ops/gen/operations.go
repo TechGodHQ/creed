@@ -205,6 +205,16 @@ var Operations = []OperationDescriptor{
 		Outputs:       []OutputDescriptor{{Name: "result1", Type: "error"}},
 	},
 	{
+		MethodName:    "PushWithOptions",
+		OperationName: "push_with_options",
+		Description:   "PushWithOptions publishes local source changes using the executing\nrepository's configured git identity. The committer always resolves from\nthat configuration; an explicit author overrides only the commit author.\nMissing configured identity fails closed before any clone, commit or\nremote operation.",
+		CLIName:       "push_with_options",
+		MCPName:       "push_with_options",
+		HTTPRoute:     "/v1/operations/push_with_options",
+		Inputs:        []InputDescriptor{{Name: "remoteURL", ExternalName: "remote_url", Type: "string", Kind: "primitive", Required: false, CLIKind: "flag", Help: ""}, {Name: "author", ExternalName: "author", Type: "string", Kind: "primitive", Required: false, CLIKind: "flag", Help: ""}},
+		Outputs:       []OutputDescriptor{{Name: "result1", Type: "error"}},
+	},
+	{
 		MethodName:    "Watch",
 		OperationName: "watch",
 		Description:   "Watch registers a Watcher on the project's canonical .creed/\nsources and runs a debounced sync for each stable change until\nctx is cancelled. This is a blocking operation; callers must\nprovide a cancellable context.",
