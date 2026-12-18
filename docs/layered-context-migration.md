@@ -47,6 +47,13 @@ If two layers declare the same skill or config name, the later layer wins. Use
 distinct names when both pieces of context should be emitted; distinct config
 names are normally preferable for organization rules and repository rules.
 
+Config declaration order is authoritative: Creed emits config entries in the
+order they are listed in the manifest, joined with `---` separators, and never
+sorts them by name. Consumers that previously relied on name-based ordering must
+explicitly order their manifest entries; for example, listing `z-overview`
+before `a-build` emits `z-overview` first even though `a-build` sorts first
+lexically.
+
 ## Migration steps
 
 1. Create a central repository containing organization-wide config and skills
