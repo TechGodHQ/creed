@@ -4,15 +4,14 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/techgodhq/creed/internal/service"
+	"github.com/techgodhq/creed/internal/version"
 )
-
-const version = "0.5.0"
 
 var rootCmd = &cobra.Command{
 	Use:     "creed",
 	Short:   "One source of truth for AI context",
 	Long:    "creed syncs skills, specs, and config across AGENTS.md, CLAUDE.md, .cursor/rules, and more.",
-	Version: version,
+	Version: version.Version,
 }
 
 // Execute runs the root command.
