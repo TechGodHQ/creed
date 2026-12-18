@@ -395,6 +395,88 @@ func TestEnableDisableTargetAndSync(t *testing.T) {
 	}
 }
 
+func TestSyncManifestDeclarationOrder(t *testing.T) {
+	const zOverview = "# Z Overview\n\nDeclared first even though the name sorts last.\n\n```text\nz-overview payload\n```\n"
+	const aBuild = "# A Build\n\nDeclared second even though the name sorts first.\n\n```text\na-build payload\n```\n"
+
+	manifest := `version: 1
+source:
+  type: local
+  path: .creed
+targets:
+  - name: codex
+    enabled: true
+    output_dir: .
+skills: []
+config:
+  - name: z-overview
+    path: config/z-overview.md
+  - name: a-build
+    path: config/a-build.md
+`
+	root := writeSkillProject(t, manifest, map[string]string{
+		".creed/config/z-overview.md": zOverview,
+		".creed/config/a-build.md":    aBuild,
+	})
+	svc := New(root)
+	ctx := context.Background()
+	agentsPath := filepath.Join(root, "AGENTS.md")
+
+	if _, err := svc.Sync(ctx, usecase.SyncOptions{Target: "codex"}); err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	want := zOverview + "\n---\n\n" + aBuild
+	if got := mustRead(t, agentsPath); got != want {
+		t.Fatalf("AGENTS.md = %q, want declaration-order compound %q", got, want)
+	}
+
+	// Declaration order is authoritative even when it is the inverse of the
+	// lexical order of the config names.
+	reversed := `version: 1
+source:
+  type: local
+  path: .creed
+targets:
+  - name: codex
+    enabled: true
+    output_dir: .
+skills: []
+config:
+  - name: a-build
+    path: config/a-build.md
+  - name: z-overview
+    path: config/z-overview.md
+`
+	if err := os.WriteFile(filepath.Join(root, ".creed", "manifest.yaml"), []byte(reversed), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Sync(ctx, usecase.SyncOptions{Target: "codex"}); err != nil {
+		t.Fatalf("reversed Sync() error = %v", err)
+	}
+	wantReversed := aBuild + "\n---\n\n" + zOverview
+	if got := mustRead(t, agentsPath); got != wantReversed {
+		t.Fatalf("reversed AGENTS.md = %q, want %q", got, wantReversed)
+	}
+
+	second, err := svc.Sync(ctx, usecase.SyncOptions{Target: "codex"})
+	if err != nil {
+		t.Fatalf("second Sync() error = %v", err)
+	}
+	if second.TotalFilesWritten() != 0 {
+		t.Fatalf("second Sync() wrote %d files, want 0 (idempotent)", second.TotalFilesWritten())
+	}
+	if got := mustRead(t, agentsPath); got != wantReversed {
+		t.Fatalf("AGENTS.md after second Sync() = %q, want unchanged %q", got, wantReversed)
+	}
+	check, err := svc.Check(ctx, usecase.DiffOptions{Target: "codex"})
+	if err != nil {
+		t.Fatalf("Check() error = %v", err)
+	}
+	if check.HasDifferences() {
+		t.Fatalf("Check() differences = %#v, want none", check)
+	}
+}
+
 func TestSyncHonorsTargetOutputDirForFilesAndDirectories(t *testing.T) {
 	root := t.TempDir()
 	svc := New(root)
