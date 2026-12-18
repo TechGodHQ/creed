@@ -21,6 +21,10 @@ import (
 const (
 	defaultSourceDir = ".creed"
 	manifestName     = "manifest.yaml"
+	// gitignoreOutputRule is the root-anchored ignore rule Init ensures for the
+	// sync ownership/output state. Root anchoring keeps it scoped to the
+	// project's own .creed directory.
+	gitignoreOutputRule = "/.creed/.outputs/"
 )
 
 var defaultScaffoldFiles = []scaffoldFile{
@@ -102,6 +106,9 @@ func (s *Implementation) Init(ctx context.Context, projectName string) error {
 		return fmt.Errorf("create creed dir: %w", err)
 	}
 	if err := s.writeMissingScaffoldFiles(); err != nil {
+		return err
+	}
+	if err := s.ensureGitignoreOutputRule(); err != nil {
 		return err
 	}
 	if _, err := os.Stat(s.manifestPath()); err == nil {
@@ -667,6 +674,46 @@ func (s *Implementation) writeMissingScaffoldFiles() error {
 		if err := os.WriteFile(path, []byte(file.Content), 0644); err != nil {
 			return fmt.Errorf("write scaffold file %s: %w", path, err)
 		}
+	}
+	return nil
+}
+
+// ensureGitignoreOutputRule appends the root-anchored Creed output-state rule
+// to the project's .gitignore when it is absent. Existing bytes and unrelated
+// rules are preserved, repeated calls are idempotent, and a symlinked or
+// non-regular .gitignore is never modified.
+func (s *Implementation) ensureGitignoreOutputRule() error {
+	path := filepath.Join(s.root, ".gitignore")
+	info, err := os.Lstat(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("stat .gitignore: %w", err)
+		}
+		if err := os.WriteFile(path, []byte(gitignoreOutputRule+"\n"), 0644); err != nil {
+			return fmt.Errorf("write .gitignore: %w", err)
+		}
+		return nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		// Never write through a symlink or replace a non-regular file; the
+		// rule is advisory setup, not a reason to disturb user state.
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read .gitignore: %w", err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSuffix(line, "\r") == gitignoreOutputRule {
+			return nil
+		}
+	}
+	addition := gitignoreOutputRule + "\n"
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		addition = "\n" + addition
+	}
+	if err := os.WriteFile(path, append(data, addition...), 0644); err != nil {
+		return fmt.Errorf("append .gitignore: %w", err)
 	}
 	return nil
 }

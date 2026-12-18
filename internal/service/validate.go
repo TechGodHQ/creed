@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -159,6 +160,7 @@ func (s *Implementation) Validate(ctx context.Context) (ValidationResult, error)
 			localNames[entry.Name] = struct{}{}
 			s.validateEntryAt(&result, s.localSourceRoot(manifest.Source.Path), "config", entry.Name, entry.Path, seenNames, seenPaths)
 		}
+		s.validateUnreferencedSources(&result, manifest.Skills, manifest.Configs)
 	}
 
 	// The same resolved SourceReader powers sync/diff and is intentionally used
@@ -534,6 +536,87 @@ func validateSkillIdentifier(name string) error {
 		return fmt.Errorf("name must be a single relative path component")
 	}
 	return nil
+}
+
+// validateUnreferencedSources warns about unregistered regular files below the
+// local .creed/config and .creed/skills trees. A registered directory-shaped
+// skill owns its entire support tree. The scan is read-only, never follows
+// symlinks, and reports deterministic project-relative paths as nonfatal
+// warnings so stale templates cannot silently ride into commits.
+func (s *Implementation) validateUnreferencedSources(result *ValidationResult, skills []domain.SkillEntry, configs []domain.ConfigEntry) {
+	sourceRoot := s.localSourceRoot("")
+	registeredFiles := map[string]struct{}{}
+	var registeredDirs []string
+	register := func(pathValue string) {
+		clean, err := safeSourcePath(pathValue)
+		if err != nil {
+			return
+		}
+		abs := filepath.Join(sourceRoot, clean)
+		info, statErr := os.Lstat(abs)
+		if statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+			registeredDirs = append(registeredDirs, abs)
+			return
+		}
+		registeredFiles[abs] = struct{}{}
+	}
+	for _, entry := range skills {
+		register(entry.Path)
+	}
+	for _, entry := range configs {
+		register(entry.Path)
+	}
+
+	var unreferenced []string
+	for _, sub := range []string{"config", "skills"} {
+		rootDir := filepath.Join(sourceRoot, sub)
+		walkErr := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 {
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			if _, ok := registeredFiles[path]; ok {
+				return nil
+			}
+			for _, dir := range registeredDirs {
+				if isPathWithin(dir, path) {
+					return nil
+				}
+			}
+			rel, relErr := filepath.Rel(s.root, path)
+			if relErr != nil {
+				return nil
+			}
+			unreferenced = append(unreferenced, filepath.ToSlash(rel))
+			return nil
+		})
+		if walkErr != nil {
+			// Missing or unreadable subtrees are already covered by the entry
+			// diagnostics above; this advisory scan never fails Validate.
+			continue
+		}
+	}
+	sort.Strings(unreferenced)
+	for _, path := range unreferenced {
+		result.addWarning("unreferenced_source", fmt.Sprintf("source file %q is not declared in the manifest; add it as a skill or config, or remove it", path), path)
+	}
+}
+
+// isPathWithin reports whether path sits strictly below dir.
+func isPathWithin(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (s *Implementation) localSourceRoot(_ string) string {
