@@ -6,13 +6,44 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Repository-local `creed-check` action.** CI can run Creed's drift check as
+  a composite action pinned to `v0.5.0`, with an argument-forwarding test and
+  README usage. (#65)
+- **Bounded one-file import.** `creed import` adopts one existing
+  agent-context file into a fresh project, copies it byte-for-byte, never
+  scaffolds, and reports input/rendered byte and SHA-256 parity. (#66)
+- **Orphaned-output reporting.** `creed check` and `creed doctor` report
+  emitted outputs left behind when their owning target is disabled or absent;
+  nothing is deleted. (#67)
+- **Init and validate hygiene.** `creed init` ensures the sync-state ignore
+  rule, and `creed validate` warns about unregistered local source files.
+  (#68)
+
+### Changed
+
+- Git test fixtures are hermetic against ambient git state, so the test suite
+  no longer depends on the caller's repository configuration. (#63)
+
 ### Fixed
 
 - `creed pull` conflict errors now name both protected classes — files that
   are locally modified and files the local source never emitted — instead of
-  claiming every conflict is a locally modified emitted file.
+  claiming every conflict is a locally modified emitted file. (#58)
+- `creed pull` protects a hand-managed user file when replacing the
+  organization layer introduces a new output. (#60)
+- `creed pull` refuses to overwrite a locally modified file across an
+  inherited target switch. (#61)
+- `creed pull` treats an existing write-only output as a conflict instead of
+  overwriting it; `--force` still overrides. (#62)
 
-## [0.5.0] — pending publication
+### Security
+
+- Updated go-git and `golang.org/x` modules (including `x/net`, `x/crypto`,
+  `x/sys`, `x/term` and `x/text`) to remediate known advisories. (#64)
+
+## [0.5.0] — 2026-10-08
 
 ### Added
 
