@@ -145,6 +145,26 @@ For a noninteractive CI gate:
 creed validate && creed check
 ```
 
+### Exit codes
+
+`creed check` and `creed diff` print the same stable rendered-output diff, but
+only `check` is the CI drift gate:
+
+| Invocation | Clean | Differences | Fatal error |
+| --- | --- | --- | --- |
+| `creed check` | `0` | `1` | `2` |
+| `creed diff` (preview) | `0` | `0` | `2` |
+
+`Check` and `Diff` are the `internal/service.Service` operations documented in
+`internal/service/service.go`; the generated CLI handlers return the
+differences status only for `check` (`cmd/gen/handlers.go` `runCheck`, exit `1`)
+while `runDiff` always succeeds after printing its preview. `main.go` maps every
+other command error, including a missing or malformed manifest, to exit `2`.
+The historical COD-384 acceptance text said `creed diff` exits `1` on
+differences; that record is preserved as history, and the current preview
+contract above is authoritative: `diff` reports differences at exit `0`, and
+`check` is the nonzero CI gate. Neither command writes output or repairs drift.
+
 ### Composite drift-gate action
 
 After checkout, call the repository-local composite action to install one exact
