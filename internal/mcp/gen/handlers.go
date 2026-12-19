@@ -44,6 +44,8 @@ func GeneratedTools(s service.Service) []GeneratedTool {
 		{Spec: PullToolSpec(), Tool: PullMCPTool(), Handler: PullMCPHandler(s)},
 		{Spec: ImportToolSpec(), Tool: ImportMCPTool(), Handler: ImportMCPHandler(s)},
 		{Spec: PushToolSpec(), Tool: PushMCPTool(), Handler: PushMCPHandler(s)},
+		{Spec: ScanToolSpec(), Tool: ScanMCPTool(), Handler: ScanMCPHandler(s)},
+		{Spec: PushScannedToolSpec(), Tool: PushScannedMCPTool(), Handler: PushScannedMCPHandler(s)},
 		{Spec: DoctorToolSpec(), Tool: DoctorMCPTool(), Handler: DoctorMCPHandler(s)},
 	}
 }
@@ -573,6 +575,70 @@ func PushMCPHandler(s service.Service) ToolHandler {
 			return nil, err
 		}
 		return okResponse{OK: true}, nil
+	}
+}
+
+type scanRequest struct {
+	IncludeOutputs bool `json:"include_outputs,omitempty"`
+}
+
+// ScanToolSpec returns generated MCP metadata for service.Service.Scan.
+func ScanToolSpec() ToolSpec {
+	return ToolSpec{MethodName: "Scan", Name: ScanToolName, Description: ScanToolDescription, ParamNames: []string{"include_outputs"}}
+}
+
+// ScanMCPTool returns the generated MCP tool definition for service.Service.Scan.
+func ScanMCPTool() mcplib.Tool {
+	options := []mcplib.ToolOption{mcplib.WithDescription(ScanToolDescription)}
+	options = append(options, mcplib.WithBoolean("include_outputs"))
+	return mcplib.NewTool(ScanToolName, options...)
+}
+
+// ScanMCPHandler returns the generated MCP handler for service.Service.Scan.
+func ScanMCPHandler(s service.Service) ToolHandler {
+	return func(ctx context.Context, payload json.RawMessage) (any, error) {
+		var req scanRequest
+		if err := decodePayload(payload, &req); err != nil {
+			return nil, err
+		}
+		result, err := s.Scan(ctx, service.ScanOptions{IncludeOutputs: req.IncludeOutputs})
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
+	}
+}
+
+type pushScannedRequest struct {
+	RemoteURL      string `json:"remote_url,omitempty"`
+	IncludeOutputs bool   `json:"include_outputs,omitempty"`
+}
+
+// PushScannedToolSpec returns generated MCP metadata for service.Service.PushScanned.
+func PushScannedToolSpec() ToolSpec {
+	return ToolSpec{MethodName: "PushScanned", Name: PushScannedToolName, Description: PushScannedToolDescription, ParamNames: []string{"remote_url", "include_outputs"}}
+}
+
+// PushScannedMCPTool returns the generated MCP tool definition for service.Service.PushScanned.
+func PushScannedMCPTool() mcplib.Tool {
+	options := []mcplib.ToolOption{mcplib.WithDescription(PushScannedToolDescription)}
+	options = append(options, mcplib.WithString("remote_url"))
+	options = append(options, mcplib.WithBoolean("include_outputs"))
+	return mcplib.NewTool(PushScannedToolName, options...)
+}
+
+// PushScannedMCPHandler returns the generated MCP handler for service.Service.PushScanned.
+func PushScannedMCPHandler(s service.Service) ToolHandler {
+	return func(ctx context.Context, payload json.RawMessage) (any, error) {
+		var req pushScannedRequest
+		if err := decodePayload(payload, &req); err != nil {
+			return nil, err
+		}
+		result, err := s.PushScanned(ctx, service.PushScanOptions{RemoteURL: req.RemoteURL, IncludeOutputs: req.IncludeOutputs})
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
 }
 

@@ -37,6 +37,8 @@ func TestRunGeneratesCLIAndMCPFilesForServiceMethods(t *testing.T) {
 		"disable_target",
 		"pull",
 		"push",
+		"scan",
+		"push_scanned",
 	} {
 		assertFileExists(t, filepath.Join(outCLI, method+".go"))
 		assertFileExists(t, filepath.Join(outMCP, method+".go"))
@@ -53,6 +55,17 @@ func TestRunGeneratesCLIAndMCPFilesForServiceMethods(t *testing.T) {
 	}
 	if !strings.Contains(string(opsBytes), `MethodName:    "Watch"`) {
 		t.Fatalf("operation descriptors missing Watch entry; the CLI wrapper will panic at init")
+	}
+	for _, want := range []string{
+		`OperationName: "scan"`,
+		`HTTPRoute:     "/v1/operations/scan"`,
+		`OperationName: "push_scanned"`,
+		`CLIName:       "push_scanned"`,
+		`HTTPRoute:     "/v1/operations/push_scanned"`,
+	} {
+		if !strings.Contains(string(opsBytes), want) {
+			t.Fatalf("operation descriptors missing %q", want)
+		}
 	}
 	assertFileExists(t, filepath.Join(outHTTP, "handlers.go"))
 	cliSync, err := os.ReadFile(filepath.Join(outCLI, "sync.go"))
@@ -85,6 +98,10 @@ func TestRunGeneratesCLIAndMCPFilesForServiceMethods(t *testing.T) {
 		`Use:   cliUse(operation)`,
 		`Short: operation.Description`,
 		`cmd.Flags().StringP(flagName, "t", "", help)`,
+		`type findingsExitStatus struct{}`,
+		`func (findingsExitStatus) ExitCode() int { return 1 }`,
+		`func writeResultJSON(cmd *cobra.Command, result any) error`,
+		`operation.MethodName == "Scan"`,
 	} {
 		if !strings.Contains(cliRuntimeContent, want) {
 			t.Fatalf("generated CLI runtime missing %q:\n%s", want, cliRuntimeContent)
@@ -103,6 +120,14 @@ func TestRunGeneratesCLIAndMCPFilesForServiceMethods(t *testing.T) {
 		`result, err := s.Sync(cmd.Context(), usecase.SyncOptions{Target: target, DryRun: dryRun, Force: force})`,
 		`func runAddSkill(cmd *cobra.Command, s service.Service, args []string) error`,
 		`if err := s.AddSkill(cmd.Context(), name, sourcePath); err != nil`,
+		`func runScan(cmd *cobra.Command, s service.Service, args []string) error`,
+		`includeOutputs, err := boolFlag(cmd, "include_outputs")`,
+		`result, err := s.Scan(cmd.Context(), service.ScanOptions{IncludeOutputs: includeOutputs})`,
+		`if err := writeResultJSON(cmd, result); err != nil`,
+		`if len(result.Findings) > 0 {`,
+		`func runPushScanned(cmd *cobra.Command, s service.Service, args []string) error`,
+		`result, err := s.PushScanned(cmd.Context(), service.PushScanOptions{RemoteURL: remoteURL, IncludeOutputs: includeOutputs})`,
+		`if result.Refused {`,
 	} {
 		if !strings.Contains(cliHandlersContent, want) {
 			t.Fatalf("generated CLI handlers missing %q:\n%s", want, cliHandlersContent)

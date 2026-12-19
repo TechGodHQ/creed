@@ -218,6 +218,61 @@ func TestCallAddSkillDelegatesToService(t *testing.T) {
 	}
 }
 
+func TestCallScanReturnsRedactedFindings(t *testing.T) {
+	svc := &fakeService{scanResult: service.ScanResult{Findings: []service.ScanFinding{{RuleID: service.RuleAPIKeyShape, Path: ".creed/config/project.md", Line: 4}}}}
+	result, err := NewServer(svc).Call(context.Background(), "scan", json.RawMessage(`{"include_outputs":true}`))
+	if err != nil {
+		t.Fatalf("Call returned transport error: %v", err)
+	}
+	if !result.OK || result.Tool != "scan" || result.Operation != "scan" {
+		t.Fatalf("result = %#v, want ok scan response", result)
+	}
+	if !svc.scanOptions.IncludeOutputs {
+		t.Fatalf("scan options = %+v, want include_outputs", svc.scanOptions)
+	}
+	var findings service.ScanResult
+	if err := json.Unmarshal(result.Result, &findings); err != nil {
+		t.Fatalf("unmarshal scan result: %v", err)
+	}
+	if len(findings.Findings) != 1 || findings.Findings[0].RuleID != service.RuleAPIKeyShape {
+		t.Fatalf("findings = %+v", findings)
+	}
+}
+
+func TestCallPushScannedRefusalIsOK(t *testing.T) {
+	svc := &fakeService{pushResult: service.PushScanResult{
+		Findings: []service.ScanFinding{{RuleID: service.RuleBotTokenShape, Path: ".creed/config/project.md", Line: 2}},
+		Refused:  true,
+	}}
+	result, err := NewServer(svc).Call(context.Background(), "push_scanned", json.RawMessage(`{"remote_url":"https://example.invalid/repo.git"}`))
+	if err != nil {
+		t.Fatalf("Call returned transport error: %v", err)
+	}
+	if !result.OK || result.Operation != "push_scanned" {
+		t.Fatalf("result = %#v, want ok push_scanned response", result)
+	}
+	if svc.pushOptions.RemoteURL != "https://example.invalid/repo.git" {
+		t.Fatalf("push options = %+v", svc.pushOptions)
+	}
+	var scanned service.PushScanResult
+	if err := json.Unmarshal(result.Result, &scanned); err != nil {
+		t.Fatalf("unmarshal push_scanned result: %v", err)
+	}
+	if !scanned.Refused || scanned.Pushed {
+		t.Fatalf("push_scanned result = %+v, want refused", scanned)
+	}
+}
+
+func TestCallScanServiceErrorIsStructured(t *testing.T) {
+	result, err := NewServer(&fakeService{scanErr: errors.New("fixture unreadable source")}).Call(context.Background(), "scan", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("Call returned transport error: %v", err)
+	}
+	if result.OK || result.Operation != "scan" || result.Error != "fixture unreadable source" {
+		t.Fatalf("result = %#v, want structured scan error", result)
+	}
+}
+
 func TestCallReturnsStructuredServiceError(t *testing.T) {
 	server := NewServer(&fakeService{syncErr: errors.New("fixture missing manifest")})
 
@@ -250,6 +305,29 @@ type fakeService struct {
 	addSkillPath string
 
 	listTargetsResult []domain.TargetInfo
+
+	scanOptions service.ScanOptions
+	scanResult  service.ScanResult
+	scanErr     error
+	pushOptions service.PushScanOptions
+	pushResult  service.PushScanResult
+	pushScanErr error
+}
+
+func (f *fakeService) Scan(ctx context.Context, opts service.ScanOptions) (service.ScanResult, error) {
+	f.scanOptions = opts
+	if f.scanErr != nil {
+		return service.ScanResult{}, f.scanErr
+	}
+	return f.scanResult, nil
+}
+
+func (f *fakeService) PushScanned(ctx context.Context, opts service.PushScanOptions) (service.PushScanResult, error) {
+	f.pushOptions = opts
+	if f.pushScanErr != nil {
+		return service.PushScanResult{}, f.pushScanErr
+	}
+	return f.pushResult, nil
 }
 
 func (f *fakeService) Init(ctx context.Context, projectName string) error { return nil }

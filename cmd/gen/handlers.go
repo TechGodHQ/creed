@@ -257,6 +257,46 @@ func runPush(cmd *cobra.Command, s service.Service, args []string) error {
 	return s.Push(cmd.Context(), remoteURL)
 }
 
+func runScan(cmd *cobra.Command, s service.Service, args []string) error {
+	includeOutputs, err := boolFlag(cmd, "include_outputs")
+	if err != nil {
+		return err
+	}
+	result, err := s.Scan(cmd.Context(), service.ScanOptions{IncludeOutputs: includeOutputs})
+	if err != nil {
+		return err
+	}
+	if err := writeResultJSON(cmd, result); err != nil {
+		return err
+	}
+	if len(result.Findings) > 0 {
+		return findingsExitStatus{}
+	}
+	return nil
+}
+
+func runPushScanned(cmd *cobra.Command, s service.Service, args []string) error {
+	remoteURL, err := stringFlag(cmd, "remote_url")
+	if err != nil {
+		return err
+	}
+	includeOutputs, err := boolFlag(cmd, "include_outputs")
+	if err != nil {
+		return err
+	}
+	result, err := s.PushScanned(cmd.Context(), service.PushScanOptions{RemoteURL: remoteURL, IncludeOutputs: includeOutputs})
+	if err != nil {
+		return err
+	}
+	if err := writeResultJSON(cmd, result); err != nil {
+		return err
+	}
+	if result.Refused {
+		return findingsExitStatus{}
+	}
+	return nil
+}
+
 func runWatch(cmd *cobra.Command, s service.Service, args []string) error {
 	target, err := stringFlag(cmd, "target")
 	if err != nil {
