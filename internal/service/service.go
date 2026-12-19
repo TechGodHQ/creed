@@ -66,6 +66,15 @@ type Service interface {
 	// Missing configured identity fails closed before any clone, commit or
 	// remote operation.
 	PushWithOptions(ctx context.Context, opts usecase.PushOptions) error
+	// Scan inspects only the local canonical .creed source tree with the finite
+	// redacted rule corpus. It performs no writes, git or network operations,
+	// and returns deterministic rule/path/line findings.
+	Scan(ctx context.Context, opts ScanOptions) (ScanResult, error)
+	// PushScanned is the opt-in scanned publish path. It captures the exact
+	// local source bytes once, refuses on findings with zero git commands, and
+	// otherwise publishes only that sealed capture. The legacy no-scan Push
+	// contract is unchanged.
+	PushScanned(ctx context.Context, opts PushScanOptions) (PushScanResult, error)
 	// Watch registers a Watcher on the project's canonical .creed/
 	// sources and runs a debounced sync for each stable change until
 	// ctx is cancelled. This is a blocking operation; callers must
