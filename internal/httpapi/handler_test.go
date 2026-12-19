@@ -142,6 +142,93 @@ func TestCallListTargetsAcceptsEmptyBody(t *testing.T) {
 	}
 }
 
+func TestCallScanReturnsRedactedResultEnvelope(t *testing.T) {
+	svc := &fakeService{scanResult: service.ScanResult{Findings: []service.ScanFinding{{RuleID: service.RuleAPIKeyShape, Path: ".creed/config/project.md", Line: 4}}}}
+	server := httptest.NewServer(NewHandler(svc))
+	defer server.Close()
+
+	resp, err := http.Post(server.URL+"/v1/operations/scan", "application/json", bytes.NewBufferString(`{"include_outputs":true}`))
+	if err != nil {
+		t.Fatalf("POST scan: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	if !svc.scanOptions.IncludeOutputs {
+		t.Fatalf("scan options = %+v, want include_outputs", svc.scanOptions)
+	}
+	var body struct {
+		OK        bool                `json:"ok"`
+		Operation string              `json:"operation"`
+		Result    *service.ScanResult `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !body.OK || body.Operation != "scan" || body.Result == nil || len(body.Result.Findings) != 1 || body.Result.Findings[0].RuleID != service.RuleAPIKeyShape {
+		t.Fatalf("body = %+v, want scan findings envelope", body)
+	}
+}
+
+func TestCallPushScannedRefusalIsSuccessEnvelope(t *testing.T) {
+	svc := &fakeService{pushResult: service.PushScanResult{
+		Findings: []service.ScanFinding{{RuleID: service.RuleBotTokenShape, Path: ".creed/config/project.md", Line: 2}},
+		Refused:  true,
+	}}
+	server := httptest.NewServer(NewHandler(svc))
+	defer server.Close()
+
+	resp, err := http.Post(server.URL+"/v1/operations/push_scanned", "application/json", bytes.NewBufferString(`{"remote_url":"https://example.invalid/repo.git"}`))
+	if err != nil {
+		t.Fatalf("POST push_scanned: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	if svc.pushOptions.RemoteURL != "https://example.invalid/repo.git" {
+		t.Fatalf("push options = %+v", svc.pushOptions)
+	}
+	var body struct {
+		OK        bool                    `json:"ok"`
+		Operation string                  `json:"operation"`
+		Result    *service.PushScanResult `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !body.OK || body.Operation != "push_scanned" || body.Result == nil || !body.Result.Refused || body.Result.Pushed {
+		t.Fatalf("body = %+v, want refused push_scanned success envelope", body)
+	}
+}
+
+func TestCallScanServiceErrorReturnsStructuredEnvelope(t *testing.T) {
+	svc := &fakeService{scanErr: errors.New("fixture unreadable source")}
+	server := httptest.NewServer(NewHandler(svc))
+	defer server.Close()
+
+	resp, err := http.Post(server.URL+"/v1/operations/scan", "application/json", bytes.NewBufferString(`{}`))
+	if err != nil {
+		t.Fatalf("POST scan: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
+	}
+	var body struct {
+		OK        bool   `json:"ok"`
+		Operation string `json:"operation"`
+		Error     string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body.OK || body.Operation != "scan" || body.Error != "fixture unreadable source" {
+		t.Fatalf("body = %+v, want scan error envelope", body)
+	}
+}
+
 func TestUnsupportedOperationReturnsNotFound(t *testing.T) {
 	server := httptest.NewServer(NewHandler(&fakeService{}))
 	defer server.Close()
@@ -180,6 +267,29 @@ type fakeService struct {
 	syncErr     error
 
 	listTargetsResult []domain.TargetInfo
+
+	scanOptions service.ScanOptions
+	scanResult  service.ScanResult
+	scanErr     error
+	pushOptions service.PushScanOptions
+	pushResult  service.PushScanResult
+	pushScanErr error
+}
+
+func (f *fakeService) Scan(ctx context.Context, opts service.ScanOptions) (service.ScanResult, error) {
+	f.scanOptions = opts
+	if f.scanErr != nil {
+		return service.ScanResult{}, f.scanErr
+	}
+	return f.scanResult, nil
+}
+
+func (f *fakeService) PushScanned(ctx context.Context, opts service.PushScanOptions) (service.PushScanResult, error) {
+	f.pushOptions = opts
+	if f.pushScanErr != nil {
+		return service.PushScanResult{}, f.pushScanErr
+	}
+	return f.pushResult, nil
 }
 
 func (f *fakeService) Init(ctx context.Context, projectName string) error { return nil }

@@ -532,6 +532,27 @@ func (s *Implementation) Push(ctx context.Context, remoteURL string) error {
 	if remoteURL == "" {
 		return fmt.Errorf("remote URL is required")
 	}
+	return s.pushExecution(ctx, remoteURL, func(ctx context.Context, tmpDir string) error {
+		if err := os.RemoveAll(filepath.Join(tmpDir, ".creed")); err != nil {
+			return fmt.Errorf("remove existing creed source: %w", err)
+		}
+		return copyDir(s.creedDir(), filepath.Join(tmpDir, ".creed"))
+	})
+}
+
+// pushMaterializer materializes the .creed source subtree into an already
+// cloned push workspace. Legacy Push selects the live copyDir materializer;
+// PushScanned selects the sealed-capture materializer. The materializer is
+// private to the service and is never exposed as a public option.
+type pushMaterializer func(context.Context, string) error
+
+// pushExecution owns the single shared clone/materialize/add/commit/push
+// business sequence. Callers remain responsible for their own manifest, layer
+// and remote-selection contracts before delegating here.
+func (s *Implementation) pushExecution(ctx context.Context, remoteURL string, materialize pushMaterializer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return fmt.Errorf("git executable required for push: %w", err)
 	}
@@ -546,10 +567,7 @@ func (s *Implementation) Push(ctx context.Context, remoteURL string) error {
 	if err := git(ctx, "", "clone", remoteURL, tmpDir); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(filepath.Join(tmpDir, ".creed")); err != nil {
-		return fmt.Errorf("remove existing creed source: %w", err)
-	}
-	if err := copyDir(s.creedDir(), filepath.Join(tmpDir, ".creed")); err != nil {
+	if err := materialize(ctx, tmpDir); err != nil {
 		return err
 	}
 	if err := git(ctx, tmpDir, "add", ".creed"); err != nil {

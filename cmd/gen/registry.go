@@ -28,6 +28,8 @@ func Commands(s service.Service) []*cobra.Command {
 		NewPullCommand(s),
 		NewImportCommand(s),
 		NewPushCommand(s),
+		NewScanCommand(s),
+		NewPushScannedCommand(s),
 		NewWatchCommand(s),
 		NewDoctorCommand(s),
 	}
