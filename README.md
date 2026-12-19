@@ -17,7 +17,7 @@ Every AI coding tool has its own conventions:
 | Codex | `AGENTS.md` |
 | Gemini CLI | `GEMINI.md`, `.gemini/` |
 | OpenCode | `AGENTS.md`, `.opencode/agents/` |
-| Generic agents | `AGENTS.md` |
+| Generic agents | `AGENTS.md`, `.agents/skills/` |
 | Windsurf | `.windsurfrules` |
 | Aider | `.aider.conf.yml`, `CONVENTIONS.md` |
 
@@ -192,12 +192,13 @@ report.
 
 `creed list-targets` is the authoritative machine-readable output inventory.
 The common target mapping is: Claude → `CLAUDE.md` + `.claude/skills/`; Codex
-and generic Agents → `AGENTS.md`; Cursor → `.cursor/rules/`; Copilot →
-`.github/copilot-instructions.md`; Gemini → `GEMINI.md` + `.gemini/`; OpenCode
-→ `AGENTS.md` + `.opencode/agents/`; Windsurf → `.windsurfrules`; and Aider →
-`.aider.conf.yml` + `CONVENTIONS.md`. A target can emit a context document,
-skill directory, or target-specific config; inspect its descriptors rather than
-assuming every target writes the same shape.
+→ `AGENTS.md`; generic Agents → `AGENTS.md` + `.agents/skills/`; Cursor →
+`.cursor/rules/`; Copilot → `.github/copilot-instructions.md`; Gemini →
+`GEMINI.md` + `.gemini/`; OpenCode → `AGENTS.md` + `.opencode/agents/`;
+Windsurf → `.windsurfrules`; and Aider → `.aider.conf.yml` +
+`CONVENTIONS.md`. A target can emit a context document, skill directory, or
+target-specific config; inspect its descriptors rather than assuming every
+target writes the same shape.
 
 ## Manifest format
 
@@ -335,7 +336,7 @@ engine renders those descriptors instead of inferring behavior from filenames.
   downstream tools (Claude Code, Hermes) discover skills through these
   fields.
 - `validate` also warns when declared skills have no enabled target with a
-  skill output (for example a skills-only source with just the `agents`
+  skill output (for example a skills-only source with just the `codex`
   target enabled) — previously that combination was a silent no-op.
 - `validate` emits nonfatal `unreferenced_source` warnings for regular files
   under the local `.creed/config/` or `.creed/skills/` tree that the manifest

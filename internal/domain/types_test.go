@@ -87,6 +87,13 @@ func TestTargetOutputDescriptors(t *testing.T) {
 				{Path: ".opencode/agents/", Kind: OutputKindSkillDir, Format: "markdown"},
 			},
 		},
+		{
+			name: "agents",
+			want: []TargetOutput{
+				{Path: "AGENTS.md", Kind: OutputKindContext, Format: "markdown"},
+				{Path: ".agents/skills/", Kind: OutputKindSkillDir, Format: "markdown"},
+			},
+		},
 	}
 
 	for _, tt := range tests {

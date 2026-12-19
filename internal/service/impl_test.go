@@ -1062,7 +1062,7 @@ source:
   type: local
   path: .creed
 targets:
-  - name: agents
+  - name: codex
     enabled: true
     output_dir: .
 skills:
@@ -1176,6 +1176,79 @@ config: []
 	}
 	if second.TotalFilesSkipped() != 5 {
 		t.Fatalf("second sync skipped %d files, want 5", second.TotalFilesSkipped())
+	}
+}
+
+func TestSyncAgentsTargetEmitsDirectorySkillAndKeepsAgentsMDBytes(t *testing.T) {
+	root := writeSkillProject(t, `version: 1
+source:
+  type: local
+  path: .creed
+targets:
+  - name: agents
+    enabled: true
+    output_dir: .
+skills:
+  - name: techgodhq
+    path: skills/techgodhq
+config:
+  - name: project
+    path: config/project.md
+`, map[string]string{
+		".creed/skills/techgodhq/SKILL.md":          "---\nname: techgodhq\ndescription: Org procedures.\n---\n# Org Skill\nBody.\n",
+		".creed/skills/techgodhq/references/git.md": "# Git policy\nSigned commits required.\n",
+		".creed/config/project.md":                  "# Project\nContext.\n",
+	})
+	svc := New(root)
+	ctx := context.Background()
+
+	validateResult, err := svc.Validate(ctx)
+	if err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	if !validateResult.Valid {
+		t.Fatalf("Validate() errors = %#v", validateResult.Errors)
+	}
+	if hasDiagnostic(validateResult.Warnings, "skills_have_no_output") {
+		t.Fatalf("Validate() warnings = %#v, agents now has a skill output", validateResult.Warnings)
+	}
+
+	const wantAgentsMD = "# Project\nContext.\n"
+	syncResult, err := svc.Sync(ctx, usecase.SyncOptions{Target: "agents"})
+	if err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	if syncResult.HasErrors() {
+		t.Fatalf("Sync() target errors: %#v", syncResult.Targets)
+	}
+	if syncResult.TotalFilesWritten() != 3 {
+		t.Fatalf("TotalFilesWritten() = %d, want 3; result=%#v", syncResult.TotalFilesWritten(), syncResult)
+	}
+	if got := mustRead(t, filepath.Join(root, "AGENTS.md")); got != wantAgentsMD {
+		t.Fatalf("AGENTS.md = %q, want %q", got, wantAgentsMD)
+	}
+	emitted := map[string]string{
+		".agents/skills/techgodhq/SKILL.md":          "---\nname: techgodhq\ndescription: Org procedures.\n---\n# Org Skill\nBody.\n",
+		".agents/skills/techgodhq/references/git.md": "# Git policy\nSigned commits required.\n",
+	}
+	for path, want := range emitted {
+		got := mustRead(t, filepath.Join(root, filepath.FromSlash(path)))
+		if got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+	second, err := svc.Sync(ctx, usecase.SyncOptions{Target: "agents"})
+	if err != nil {
+		t.Fatalf("second Sync() error = %v", err)
+	}
+	if second.TotalFilesWritten() != 0 {
+		t.Fatalf("second sync wrote %d files, want 0 (idempotent)", second.TotalFilesWritten())
+	}
+	if second.TotalFilesSkipped() != 3 {
+		t.Fatalf("second sync skipped %d files, want 3", second.TotalFilesSkipped())
+	}
+	if got := mustRead(t, filepath.Join(root, "AGENTS.md")); got != wantAgentsMD {
+		t.Fatalf("AGENTS.md changed after idempotent sync: %q", got)
 	}
 }
 
