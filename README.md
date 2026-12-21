@@ -439,6 +439,31 @@ Cursor uses the same command/args shape in its MCP server configuration. The
 server exposes the generated Creed tools, including `list_targets` for inspecting
 available outputs and `sync` for emitting enabled target files.
 
+The same generated MCP surface can also run over MCP Streamable HTTP. Pass
+`--http` with a listen address to serve the identical registered tool set at
+`/mcp` instead of stdio:
+
+```bash
+creed mcp serve --http 127.0.0.1:8080 --root /path/to/project
+```
+
+Use a loopback address such as `127.0.0.1:8080` for local-only serving; a port
+of `0` binds an operating-system-assigned port, which is reported on stderr. HTTP
+clients then perform the normal MCP `initialize` handshake and POST JSON-RPC
+requests to the printed `/mcp` URL.
+
+The HTTP transport is loopback-first and rejects any request that presents an
+`Origin` header unless that exact origin is allowlisted:
+
+```bash
+creed mcp serve --http 127.0.0.1:8080 --allow-origin https://allowed.example
+```
+
+`--allow-origin` is repeatable. With no allowlist, every request that presents an
+`Origin` header is refused with `403 Forbidden`; non-browser MCP clients that send
+no `Origin` header are unaffected. The stdio transport remains the default and is
+unchanged.
+
 See [`docs/architecture.md`](docs/architecture.md) for more detail.
 
 ## Verification

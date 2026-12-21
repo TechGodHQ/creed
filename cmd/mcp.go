@@ -17,16 +17,24 @@ func newMCPCommand(defaultRoot string, serve mcpServeFunc) *cobra.Command {
 	}
 
 	root := defaultRoot
+	var httpAddr string
+	var allowOrigins []string
 	serveCmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Serve generated Creed MCP tools over stdio",
-		Long:  "Serve generated Creed MCP tools over stdio for MCP-compatible clients such as Claude Desktop and Cursor.",
+		Short: "Serve generated Creed MCP tools over stdio or Streamable HTTP",
+		Long:  "Serve generated Creed MCP tools over stdio (default) or MCP Streamable HTTP at /mcp for MCP-compatible clients such as Claude Desktop and Cursor.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return serve(mcpserver.NewServer(service.New(root)))
+			server := mcpserver.NewServer(service.New(root))
+			if httpAddr != "" {
+				return server.ServeHTTP(httpAddr, allowOrigins)
+			}
+			return serve(server)
 		},
 	}
 	serveCmd.Flags().StringVar(&root, "root", defaultRoot, "project root containing .creed")
+	serveCmd.Flags().StringVar(&httpAddr, "http", "", "serve MCP Streamable HTTP at /mcp on this address instead of stdio (for example 127.0.0.1:8080)")
+	serveCmd.Flags().StringArrayVar(&allowOrigins, "allow-origin", nil, "Origin allowed to call the HTTP transport (repeatable); every presented Origin is rejected when unset")
 
 	mcpCmd.AddCommand(serveCmd)
 	return mcpCmd

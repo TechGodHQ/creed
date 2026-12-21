@@ -5,7 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"os"
 	"sort"
+	"strings"
 
 	mcplib "github.com/mark3labs/mcp-go/mcp"
 	serverlib "github.com/mark3labs/mcp-go/server"
@@ -77,6 +81,57 @@ func (s *Server) MCPServer() *serverlib.MCPServer {
 // ServeStdio starts the concrete MCP server over stdio.
 func (s *Server) ServeStdio() error {
 	return serverlib.ServeStdio(s.mcpServer)
+}
+
+// HTTPHandler returns an http.Handler that serves the same registered MCP
+// server over MCP Streamable HTTP at /mcp. Requests that present an Origin
+// header are rejected with 403 Forbidden unless the exact origin value appears
+// in allowOrigins; the secure default rejects every presented Origin.
+func (s *Server) HTTPHandler(allowOrigins []string) http.Handler {
+	allowed := make(map[string]struct{}, len(allowOrigins))
+	for _, origin := range allowOrigins {
+		origin = strings.TrimSpace(origin)
+		if origin != "" {
+			allowed[origin] = struct{}{}
+		}
+	}
+
+	streamable := serverlib.NewStreamableHTTPServer(s.mcpServer)
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", streamable)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origin := r.Header.Get("Origin"); origin != "" {
+			if _, ok := allowed[origin]; !ok {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      nil,
+					"error": map[string]any{
+						"code":    -32600,
+						"message": "origin not allowed",
+					},
+				})
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// ServeHTTP starts the MCP Streamable HTTP transport on addr and blocks while
+// it serves. The actual bound address is reported on stderr so explicitly
+// requested ephemeral ports are discoverable; stdout is left untouched for
+// protocol traffic. It returns the underlying serve or listen error.
+func (s *Server) ServeHTTP(addr string, allowOrigins []string) error {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", addr, err)
+	}
+	fmt.Fprintf(os.Stderr, "creed mcp: serving Streamable HTTP at http://%s/mcp\n", listener.Addr())
+	httpServer := &http.Server{Handler: s.HTTPHandler(allowOrigins)}
+	return httpServer.Serve(listener)
 }
 
 // Tools returns all registered tools in deterministic name order.
