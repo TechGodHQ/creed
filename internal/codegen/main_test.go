@@ -503,7 +503,7 @@ func TestNewOperationGoldenPathGeneratesCallableCLIMCPAndHTTP(t *testing.T) {
 go 1.26.2
 
 require (
-	github.com/mark3labs/mcp-go v0.55.1
+	github.com/mark3labs/mcp-go v1.10.0
 	github.com/spf13/cobra v1.10.2
 )
 `)
