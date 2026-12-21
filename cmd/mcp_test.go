@@ -1,10 +1,17 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
+
+	mcpclient "github.com/mark3labs/mcp-go/client"
+	mcplib "github.com/mark3labs/mcp-go/mcp"
 
 	mcpserver "github.com/techgodhq/creed/internal/mcp"
+	"github.com/techgodhq/creed/internal/service"
+	"github.com/techgodhq/creed/internal/version"
 )
 
 func TestMCPCommandRegistersServeSubcommand(t *testing.T) {
@@ -52,6 +59,36 @@ func TestMCPServeCommandReturnsServeError(t *testing.T) {
 
 	if err := cmd.Execute(); !errors.Is(err, wantErr) {
 		t.Fatalf("mcp serve error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestCLIAndMCPReportSameVersion(t *testing.T) {
+	if rootCmd.Version != version.Version {
+		t.Fatalf("CLI version = %q, want %q", rootCmd.Version, version.Version)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	server := mcpserver.NewServer(service.New("."))
+	client, err := mcpclient.NewInProcessClient(server.MCPServer())
+	if err != nil {
+		t.Fatalf("NewInProcessClient: %v", err)
+	}
+	if err := client.Start(ctx); err != nil {
+		t.Fatalf("client.Start: %v", err)
+	}
+	defer client.Close()
+
+	initRequest := mcplib.InitializeRequest{}
+	initRequest.Params.ProtocolVersion = mcplib.LATEST_PROTOCOL_VERSION
+	initRequest.Params.ClientInfo = mcplib.Implementation{Name: "creed-version-test", Version: "0.1.0"}
+	result, err := client.Initialize(ctx, initRequest)
+	if err != nil {
+		t.Fatalf("Initialize: %v", err)
+	}
+	if result.ServerInfo.Version != rootCmd.Version {
+		t.Fatalf("MCP serverInfo version = %q, want CLI version %q", result.ServerInfo.Version, rootCmd.Version)
 	}
 }
 

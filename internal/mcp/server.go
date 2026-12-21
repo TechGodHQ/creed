@@ -13,6 +13,7 @@ import (
 	"github.com/techgodhq/creed/internal/mcp/gen"
 	opsgen "github.com/techgodhq/creed/internal/ops/gen"
 	"github.com/techgodhq/creed/internal/service"
+	"github.com/techgodhq/creed/internal/version"
 )
 
 // Tool describes a generated MCP tool registered by the Creed server.
@@ -52,7 +53,7 @@ func NewServer(service service.Service) *Server {
 		service: service,
 		mcpServer: serverlib.NewMCPServer(
 			"creed",
-			"0.5.0",
+			version.Version,
 			serverlib.WithToolCapabilities(true),
 			serverlib.WithStrictInputSchemaDefault(),
 			serverlib.WithInputSchemaValidation(),
