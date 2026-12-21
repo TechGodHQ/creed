@@ -34,6 +34,7 @@ var DefaultTargets = map[string]*Target{
 	}),
 	"agents": newTarget("agents", "AGENTS.md (generic)", []TargetOutput{
 		{Path: "AGENTS.md", Kind: OutputKindContext, Format: "markdown"},
+		{Path: ".agents/skills/", Kind: OutputKindSkillDir, Format: "markdown"},
 	}),
 	"windsurf": newTarget("windsurf", "Windsurf", []TargetOutput{
 		{Path: ".windsurfrules", Kind: OutputKindContext, Format: "text"},
