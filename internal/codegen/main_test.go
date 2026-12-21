@@ -37,6 +37,7 @@ func TestRunGeneratesCLIAndMCPFilesForServiceMethods(t *testing.T) {
 		"disable_target",
 		"pull",
 		"push",
+		"push_with_options",
 	} {
 		assertFileExists(t, filepath.Join(outCLI, method+".go"))
 		assertFileExists(t, filepath.Join(outMCP, method+".go"))
@@ -521,6 +522,11 @@ type SyncOptions struct {
 	Force  bool   `+"`json:\"force,omitempty\"`"+`
 }
 
+type PushOptions struct {
+	RemoteURL string `+"`json:\"remote_url,omitempty\"`"+`
+	Author    string `+"`json:\"author,omitempty\"`"+`
+}
+
 type WatchOptions struct {
 	Target   string        `+"`json:\"target,omitempty\"`"+`
 	Quiet    bool          `+"`json:\"quiet,omitempty\"`"+`
@@ -620,6 +626,8 @@ type Service interface {
 	ListTargets(ctx context.Context) ([]domain.TargetInfo, error)
 	// Ping proves a new DTO-backed operation is generated across all surfaces.
 	Ping(ctx context.Context, req PingRequest) (PingResult, error)
+	// PushWithOptions publishes local source changes with identity options.
+	PushWithOptions(ctx context.Context, opts usecase.PushOptions) error
 	// Watch is a blocking CLI-only operation; it must not be generated into MCP/HTTP.
 	Watch(ctx context.Context, opts usecase.WatchOptions, sink usecase.WatchSink) error
 }
@@ -675,6 +683,27 @@ func TestGeneratedSurfacesDelegateNewOperation(t *testing.T) {
 		t.Fatalf("CLI ping call = (%q, %t)", svc.cliMessage, svc.cliLoud)
 	}
 
+	var pushCmdFound bool
+	for _, command := range cligen.Commands(svc) {
+		if command.Name() != "push_with_options" {
+			continue
+		}
+		pushCmdFound = true
+		var out bytes.Buffer
+		command.SetOut(&out)
+		command.SetArgs([]string{"--remote-url", "https://example.invalid/shared.git", "--author", "Shared Author <shared@example.invalid>"})
+		if err := command.Execute(); err != nil {
+			t.Fatalf("generated CLI push_with_options command from registry: %v", err)
+		}
+		break
+	}
+	if !pushCmdFound {
+		t.Fatalf("generated CLI commands missing push_with_options")
+	}
+	if svc.cliPush.RemoteURL != "https://example.invalid/shared.git" || svc.cliPush.Author != "Shared Author <shared@example.invalid>" {
+		t.Fatalf("CLI push options = %#v", svc.cliPush)
+	}
+
 	mcpTools := mcpgen.GeneratedTools(svc)
 	mcpHandler, ok := mcpToolHandler(mcpTools, "ping")
 	if !ok {
@@ -685,6 +714,17 @@ func TestGeneratedSurfacesDelegateNewOperation(t *testing.T) {
 	}
 	if svc.mcpMessage != "mcp" || !svc.mcpLoud {
 		t.Fatalf("MCP ping call = (%q, %t)", svc.mcpMessage, svc.mcpLoud)
+	}
+
+	mcpPush, ok := mcpToolHandler(mcpTools, "push_with_options")
+	if !ok {
+		t.Fatalf("generated MCP tools missing push_with_options: %#v", mcpTools)
+	}
+	if _, err := mcpPush(context.Background(), json.RawMessage([]byte("{\"remote_url\":\"https://example.invalid/shared.git\",\"author\":\"Shared Author <shared@example.invalid>\"}"))); err != nil {
+		t.Fatalf("generated MCP push_with_options handler from registry: %v", err)
+	}
+	if svc.mcpPush.RemoteURL != "https://example.invalid/shared.git" || svc.mcpPush.Author != "Shared Author <shared@example.invalid>" {
+		t.Fatalf("MCP push options = %#v", svc.mcpPush)
 	}
 
 	httpOps := httpgen.GeneratedOperations(svc)
@@ -703,6 +743,20 @@ func TestGeneratedSurfacesDelegateNewOperation(t *testing.T) {
 	if svc.httpMessage != "http" || !svc.httpLoud {
 		t.Fatalf("HTTP ping call = (%q, %t)", svc.httpMessage, svc.httpLoud)
 	}
+
+	httpPush, ok := httpOperationHandler(httpOps, "push_with_options")
+	if !ok {
+		t.Fatalf("generated HTTP operations missing push_with_options: %#v", httpOps)
+	}
+	if _, err := httpPush(context.Background(), json.RawMessage([]byte("{\"remote_url\":\"https://example.invalid/shared.git\",\"author\":\"Shared Author <shared@example.invalid>\"}"))); err != nil {
+		t.Fatalf("generated HTTP push_with_options handler: %v", err)
+	}
+	if svc.httpPush.RemoteURL != "https://example.invalid/shared.git" || svc.httpPush.Author != "Shared Author <shared@example.invalid>" {
+		t.Fatalf("HTTP push options = %#v", svc.httpPush)
+	}
+	if svc.cliPush != svc.mcpPush || svc.mcpPush != svc.httpPush {
+		t.Fatalf("push options differ across surfaces: cli=%#v mcp=%#v http=%#v", svc.cliPush, svc.mcpPush, svc.httpPush)
+	}
 }
 
 type fakeService struct {
@@ -713,6 +767,10 @@ type fakeService struct {
 	httpMessage string
 	httpLoud    bool
 	calls       int
+	cliPush     usecase.PushOptions
+	mcpPush     usecase.PushOptions
+	httpPush    usecase.PushOptions
+	pushCalls   int
 }
 
 func (f *fakeService) Sync(ctx context.Context, opts usecase.SyncOptions) (*usecase.SyncResult, error) {
@@ -734,6 +792,19 @@ func (f *fakeService) Ping(ctx context.Context, req service.PingRequest) (servic
 		f.httpMessage, f.httpLoud = req.Message, req.Loud
 	}
 	return service.PingResult{Message: req.Message, Loud: req.Loud}, nil
+}
+
+func (f *fakeService) PushWithOptions(ctx context.Context, opts usecase.PushOptions) error {
+	f.pushCalls++
+	switch f.pushCalls {
+	case 1:
+		f.cliPush = opts
+	case 2:
+		f.mcpPush = opts
+	case 3:
+		f.httpPush = opts
+	}
+	return nil
 }
 
 func (f *fakeService) Watch(ctx context.Context, opts usecase.WatchOptions, sink usecase.WatchSink) error {

@@ -60,6 +60,12 @@ type Service interface {
 
 	// Push publishes local source changes to the configured remote.
 	Push(ctx context.Context, remoteURL string) error
+	// PushWithOptions publishes local source changes using the executing
+	// repository's configured git identity. The committer always resolves from
+	// that configuration; an explicit author overrides only the commit author.
+	// Missing configured identity fails closed before any clone, commit or
+	// remote operation.
+	PushWithOptions(ctx context.Context, opts usecase.PushOptions) error
 	// Watch registers a Watcher on the project's canonical .creed/
 	// sources and runs a debounced sync for each stable change until
 	// ctx is cancelled. This is a blocking operation; callers must

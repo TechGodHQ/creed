@@ -51,3 +51,16 @@ type ImportOptions struct {
 	// inside the project root.
 	From string `json:"from,omitempty"`
 }
+
+// PushOptions controls the behavior of a push operation.
+type PushOptions struct {
+	// RemoteURL optionally sets or updates the remote to publish to. When
+	// empty, push uses the remote already configured in the manifest.
+	RemoteURL string `json:"remote_url,omitempty"`
+
+	// Author optionally overrides the commit author in "Name <email>" form.
+	// When empty, the author is the executing repository's configured git
+	// identity. The committer is always that configured identity; an explicit
+	// author changes only the author.
+	Author string `json:"author,omitempty"`
+}

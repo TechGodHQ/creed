@@ -257,6 +257,18 @@ func runPush(cmd *cobra.Command, s service.Service, args []string) error {
 	return s.Push(cmd.Context(), remoteURL)
 }
 
+func runPushWithOptions(cmd *cobra.Command, s service.Service, args []string) error {
+	remoteURL, err := stringFlag(cmd, "remote_url")
+	if err != nil {
+		return err
+	}
+	author, err := stringFlag(cmd, "author")
+	if err != nil {
+		return err
+	}
+	return s.PushWithOptions(cmd.Context(), usecase.PushOptions{RemoteURL: remoteURL, Author: author})
+}
+
 func runWatch(cmd *cobra.Command, s service.Service, args []string) error {
 	target, err := stringFlag(cmd, "target")
 	if err != nil {

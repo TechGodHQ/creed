@@ -42,6 +42,7 @@ func GeneratedOperations(s service.Service) []GeneratedOperation {
 		{Descriptor: mustOperation("Pull"), Handler: PullHTTPHandler(s)},
 		{Descriptor: mustOperation("Import"), Handler: ImportHTTPHandler(s)},
 		{Descriptor: mustOperation("Push"), Handler: PushHTTPHandler(s)},
+		{Descriptor: mustOperation("PushWithOptions"), Handler: PushWithOptionsHTTPHandler(s)},
 		{Descriptor: mustOperation("Doctor"), Handler: DoctorHTTPHandler(s)},
 	}
 }
@@ -362,6 +363,25 @@ func PushHTTPHandler(s service.Service) OperationHandler {
 			return nil, err
 		}
 		if err := s.Push(ctx, req.RemoteURL); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+}
+
+type pushWithOptionsRequest struct {
+	RemoteURL string `json:"remote_url,omitempty"`
+	Author    string `json:"author,omitempty"`
+}
+
+// PushWithOptionsHTTPHandler returns the generated HTTP handler for service.Service.PushWithOptions.
+func PushWithOptionsHTTPHandler(s service.Service) OperationHandler {
+	return func(ctx context.Context, payload json.RawMessage) (any, error) {
+		var req pushWithOptionsRequest
+		if err := decodePayload(payload, &req); err != nil {
+			return nil, err
+		}
+		if err := s.PushWithOptions(ctx, usecase.PushOptions{RemoteURL: req.RemoteURL, Author: req.Author}); err != nil {
 			return nil, err
 		}
 		return nil, nil
