@@ -4,7 +4,6 @@ import (
 	"github.com/spf13/cobra"
 
 	mcpserver "github.com/techgodhq/creed/internal/mcp"
-	"github.com/techgodhq/creed/internal/service"
 )
 
 type mcpServeFunc func(*mcpserver.Server) error
@@ -25,7 +24,7 @@ func newMCPCommand(defaultRoot string, serve mcpServeFunc) *cobra.Command {
 		Long:  "Serve generated Creed MCP tools over stdio (default) or MCP Streamable HTTP at /mcp for MCP-compatible clients such as Claude Desktop and Cursor.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			server := mcpserver.NewServer(service.New(root))
+			server := mcpserver.NewServer(newEnvTokenService(root))
 			if httpAddr != "" {
 				return server.ServeHTTP(httpAddr, allowOrigins)
 			}
