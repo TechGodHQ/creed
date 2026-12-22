@@ -1004,7 +1004,20 @@ func formatTargetOutputs(outputs []domain.TargetOutput) string {
 
 `, callArgs)
 	case "Push":
-		fmt.Fprintf(&b, "\treturn s.Push(%s)\n}\n\n", callArgs)
+		fmt.Fprintf(&b, "	return s.Push(%s)\n}\n\n", callArgs)
+	case "Scan", "PushScanned":
+		// These operations emit one canonical redacted result as JSON and use a
+		// generated exit status: 1 when findings exist (or a scanned push was
+		// refused), 0 when clean. Operational errors remain generic exit 2.
+		fmt.Fprintf(&b, "	result, err := s.%s(%s)\n", method.Name, callArgs)
+		fmt.Fprintf(&b, "	if err != nil {\n		return err\n	}\n")
+		fmt.Fprintf(&b, "	if err := writeResultJSON(cmd, result); err != nil {\n		return err\n	}\n")
+		if method.Name == "Scan" {
+			fmt.Fprintf(&b, "	if len(result.Findings) > 0 {\n		return findingsExitStatus{}\n	}\n")
+		} else {
+			fmt.Fprintf(&b, "	if result.Refused {\n		return findingsExitStatus{}\n	}\n")
+		}
+		fmt.Fprintf(&b, "	return nil\n}\n\n")
 	default:
 		if len(method.Results) == 1 && method.Results[0].Type == "error" {
 			fmt.Fprintf(&b, "\treturn s.%s(%s)\n}\n\n", method.Name, callArgs)
@@ -1507,6 +1520,7 @@ const cliRuntimeSource = `package gen
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1531,6 +1545,25 @@ type diffExitStatus struct{}
 func (diffExitStatus) Error() string { return "differences found" }
 func (diffExitStatus) ExitCode() int { return 1 }
 
+// findingsExitStatus signals the conventional findings-found exit code without
+// printing an error diagnostic. It is used by scan and refused push_scanned.
+type findingsExitStatus struct{}
+
+func (findingsExitStatus) Error() string { return "findings found" }
+func (findingsExitStatus) ExitCode() int { return 1 }
+
+// writeResultJSON encodes one canonical operation result to stdout with a
+// trailing newline. It encodes before writing so an encoding failure cannot
+// emit a partial result.
+func writeResultJSON(cmd *cobra.Command, result any) error {
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("encode operation result: %w", err)
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), string(encoded))
+	return nil
+}
+
 func mustOperation(methodName string) opsgen.OperationDescriptor {
 	operation, ok := opsgen.ByMethodName(methodName)
 	if !ok {
@@ -1548,7 +1581,7 @@ func newGeneratedCommand(s service.Service, operation opsgen.OperationDescriptor
 			return runner(cmd, s, args)
 		},
 	}
-	if operation.MethodName == "Diff" || operation.MethodName == "Check" {
+	if operation.MethodName == "Diff" || operation.MethodName == "Check" || operation.MethodName == "Scan" || operation.MethodName == "PushScanned" {
 		cmd.SilenceErrors = true
 		cmd.SilenceUsage = true
 	}

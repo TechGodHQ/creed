@@ -43,6 +43,8 @@ func GeneratedOperations(s service.Service) []GeneratedOperation {
 		{Descriptor: mustOperation("Import"), Handler: ImportHTTPHandler(s)},
 		{Descriptor: mustOperation("Push"), Handler: PushHTTPHandler(s)},
 		{Descriptor: mustOperation("PushWithOptions"), Handler: PushWithOptionsHTTPHandler(s)},
+		{Descriptor: mustOperation("Scan"), Handler: ScanHTTPHandler(s)},
+		{Descriptor: mustOperation("PushScanned"), Handler: PushScannedHTTPHandler(s)},
 		{Descriptor: mustOperation("Doctor"), Handler: DoctorHTTPHandler(s)},
 	}
 }
@@ -385,6 +387,45 @@ func PushWithOptionsHTTPHandler(s service.Service) OperationHandler {
 			return nil, err
 		}
 		return nil, nil
+	}
+}
+
+type scanRequest struct {
+	IncludeOutputs bool `json:"include_outputs,omitempty"`
+}
+
+// ScanHTTPHandler returns the generated HTTP handler for service.Service.Scan.
+func ScanHTTPHandler(s service.Service) OperationHandler {
+	return func(ctx context.Context, payload json.RawMessage) (any, error) {
+		var req scanRequest
+		if err := decodePayload(payload, &req); err != nil {
+			return nil, err
+		}
+		result, err := s.Scan(ctx, service.ScanOptions{IncludeOutputs: req.IncludeOutputs})
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
+	}
+}
+
+type pushScannedRequest struct {
+	RemoteURL      string `json:"remote_url,omitempty"`
+	IncludeOutputs bool   `json:"include_outputs,omitempty"`
+}
+
+// PushScannedHTTPHandler returns the generated HTTP handler for service.Service.PushScanned.
+func PushScannedHTTPHandler(s service.Service) OperationHandler {
+	return func(ctx context.Context, payload json.RawMessage) (any, error) {
+		var req pushScannedRequest
+		if err := decodePayload(payload, &req); err != nil {
+			return nil, err
+		}
+		result, err := s.PushScanned(ctx, service.PushScanOptions{RemoteURL: req.RemoteURL, IncludeOutputs: req.IncludeOutputs})
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
 }
 
