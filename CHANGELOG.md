@@ -20,11 +20,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Init and validate hygiene.** `creed init` ensures the sync-state ignore
   rule, and `creed validate` warns about unregistered local source files.
   (#68)
+- **MCP Streamable HTTP.** `creed mcp serve --http <addr>` serves the same
+  registered tool set over MCP Streamable HTTP at `/mcp`, with exact-origin
+  allowlisting and stdio unchanged. (#76)
+- **Agents target skill output.** The `agents` target now also emits
+  directory-shaped skills under `.agents/skills/`, reusing the existing
+  directory renderer. (#78)
 
 ### Changed
 
 - Git test fixtures are hermetic against ambient git state, so the test suite
   no longer depends on the caller's repository configuration. (#63)
+- **Push identity.** `creed push` now honors the executing repository's git
+  identity for the author and committer, accepts an explicit author override,
+  and fails closed when identity is missing. (#69)
+- **Process-exit contract.** `creed check` (0/1/2) and `creed diff` (0
+  preview) exit behavior is documented and locked by a CLI test that also
+  proves neither command mutates. (#77)
+- **Config declaration order.** Manifest declaration order for config
+  aggregation is covered by a regression test and documented in the
+  layered-context migration guide. (#71)
+- **Changelog maintenance.** The `[0.5.0]` release date and the PRs merged
+  since the tag are now recorded. (#75)
 
 ### Fixed
 
@@ -37,11 +54,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   inherited target switch. (#61)
 - `creed pull` treats an existing write-only output as a conflict instead of
   overwriting it; `--force` still overrides. (#62)
+- The CLI and MCP version now come from a single `internal/version` owner,
+  with a build-time `-ldflags` override. (#73)
 
 ### Security
 
 - Updated go-git and `golang.org/x` modules (including `x/net`, `x/crypto`,
   `x/sys`, `x/term` and `x/text`) to remediate known advisories. (#64)
+- Pinned CI security tooling to golangci-lint v2.16.0 and gitleaks v8.30.1,
+  and added a govulncheck job pinned to v1.11.0. (#72)
+- Updated `github.com/mark3labs/mcp-go` from v0.55.1 to v1.10.0 to clear
+  GO-2026-6911. (#74)
 
 ## [0.5.0] — 2026-10-08
 
