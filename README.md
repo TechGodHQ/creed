@@ -89,6 +89,14 @@ creed check --target claude
 creed diff
 creed diff --target claude
 
+# Scan the local .creed source for credential-shaped markers (redacted output)
+creed scan
+creed scan --include-outputs
+
+# Publish only after scanning the exact captured source (no bypass)
+creed push_scanned
+creed push_scanned --remote-url origin --include-outputs
+
 # Manage manifest registrations without hand-editing YAML
 creed add-skill review skills/review.md
 creed remove-skill review
@@ -320,6 +328,43 @@ clones under `clones/` and commit metadata under `refs/`. A cached clone is reus
 only when the remote HEAD still matches the cached SHA; stale clones are removed
 and refreshed automatically. Call `InvalidateCache` on the git-remote source when
 a user explicitly requests a cache refresh.
+
+## Credential scan and scanned push
+
+`creed scan` inspects only the local canonical `.creed/` tree with a finite,
+documented rule corpus: `api_key_shape`, `bot_token_shape`, and
+`pem_private_key_block`. Findings contain only the rule ID, project-relative
+path, and 1-based line; matched bytes, snippets, and PEM bodies are never
+returned, logged, or included in errors. `--include-outputs` additionally
+scans enabled-target descriptor files and files recorded in
+`.creed/.outputs/<target>.json`; it never recursively adopts arbitrary files
+under a directory-shaped output. Scan performs no writes, no git or network
+access, and no script execution. Missing outputs are skipped; a missing
+manifest, malformed ownership metadata, an escaping path, a symlink, or a
+nonregular entry fails closed.
+
+`creed scan` prints one canonical JSON object and exits `0` when clean, `1` when
+findings exist, and `2` on an operational error:
+
+```json
+{"findings":[{"rule_id":"api_key_shape","path":".creed/config/project.md","line":4}]}
+```
+
+`creed push_scanned` is the opt-in scanned publish path. It captures the exact
+local `.creed/` source bytes once, before any git command, and scans that
+private capture. On a hit it prints the same redacted findings with
+`{"pushed":false,"refused":true}` and exits `1` without invoking git. On a clean
+capture it publishes only the captured bytes and modes through the shared Push
+business path, then exits `0`. The capture is operation-local, not a
+transactional filesystem snapshot: later local edits, new or deleted files,
+mode changes, symlink substitutions, and manifest/remote changes are excluded
+from that invocation and require another run. There is no scan bypass, force
+flag, or custom-pattern option. The legacy `creed push` path keeps its existing
+no-scan behavior and schemas.
+
+The same operations are generated surfaces: `scan` and `push_scanned` MCP tools
+and `POST /v1/operations/scan` / `POST /v1/operations/push_scanned` HTTP
+operations use the same Service contract and redacted result envelopes.
 
 ## Current sync behavior
 
