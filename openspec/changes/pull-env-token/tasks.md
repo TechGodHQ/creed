@@ -7,4 +7,7 @@
 - [x] Prove non-Pull operations before and after Pull carry no bootstrap token.
 - [x] Prove the synthetic token does not leak into URLs, project files, errors or command output.
 - [x] Document the Pull-only token behavior in README.
+- [x] Scope the token to a chosen host: `WithGitTokenHost` with a `github.com` default and `CREED_GIT_TOKEN_HOST` override.
+- [x] Prove with a two-host manifest through the controlled local transport, for CLI pull and MCP pull, that only the chosen host receives the token and the other host's connection carries no credential.
+- [x] Document the chosen host mechanism and the host that receives the token in README and this OpenSpec change.
 - [x] Run build, race tests, vet, gofmt, generated-surface checks and diff checks.

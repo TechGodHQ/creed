@@ -205,9 +205,12 @@ SSH authentication uses `SSH_AUTH_SOCK` or `CREED_GIT_SSH_KEY` (and optionally
 `CREED_GIT_SSH_PASSPHRASE`). The CLI and MCP server also read an optional
 Pull-only HTTPS token from `CREED_GIT_TOKEN`; the variable is consulted only
 when `pull` runs, so `sync`, `diff`, `validate`, `doctor`, `push`, `watch` and
-manifest operations never use it. The Go service API accepts the same token
-programmatically via `WithGitToken`. Tokens never belong in a remote URL,
-command argument, manifest, cache, report or generated schema.
+manifest operations never use it. The token is delivered only to `github.com`
+by default, or to the single host named by `CREED_GIT_TOKEN_HOST`; every other
+HTTPS remote or layer named by a manifest is opened without it. The Go service
+API accepts the same token programmatically via `WithGitToken`, scoped by
+`WithGitTokenHost`. Tokens never belong in a remote URL, command argument,
+manifest, cache, report or generated schema.
 
 ### Pull-only HTTPS token
 
@@ -219,9 +222,19 @@ CREED_GIT_TOKEN=... creed pull
 ```
 
 The token is read at pull time and passed to the existing `WithGitToken` path.
-An unset or empty value preserves the SSH fallback. It is not a command-line
-argument or manifest field, it is never persisted by Creed, and no operation
-other than `pull` receives it.
+The token is delivered only to `github.com` unless `CREED_GIT_TOKEN_HOST` names
+another host:
+
+```bash
+CREED_GIT_TOKEN=... CREED_GIT_TOKEN_HOST=git.example.com creed pull
+```
+
+The chosen host is the only host that receives the token; every other HTTPS
+remote or layer in the same manifest is opened without it, so a manifest can
+never direct the token to a host the person running Creed did not choose. An
+unset or empty token preserves the SSH fallback. The host is not a command-line
+argument or manifest field, and no operation other than `pull` receives the
+token.
 
 ### Target outputs
 
@@ -323,9 +336,10 @@ central repository.
 See [`docs/layered-context-migration.md`](docs/layered-context-migration.md)
 for the full manifest and migration guide.
 
-Git remotes support public HTTPS URLs, private HTTPS URLs authenticated by
-`CREED_GIT_TOKEN` for `pull` (or by the programmatic `WithGitToken` option), and
-SSH URLs through either `SSH_AUTH_SOCK` or an explicit `CREED_GIT_SSH_KEY` path.
+Git remotes support public HTTPS URLs, private HTTPS URLs authenticated for
+`pull` by `CREED_GIT_TOKEN` scoped to the `CREED_GIT_TOKEN_HOST` host (or by the
+programmatic `WithGitToken`/`WithGitTokenHost` options), and SSH URLs through
+either `SSH_AUTH_SOCK` or an explicit `CREED_GIT_SSH_KEY` path.
 If the key is passphrase-protected, set `CREED_GIT_SSH_PASSPHRASE`. Creed passes
 credentials through go-git auth methods rather than embedding tokens in clone
 URLs, and error messages sanitize remote URLs before reporting auth/network

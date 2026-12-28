@@ -31,11 +31,32 @@ manifest, the remote URL, the clone cache, or any report. Push remains on its
 existing credential path and is not expanded. Credential-bearing remote URLs
 continue to be rejected, and go-git auth remains the only credential transport.
 
+## Token destination scope (amendment 2026-12-28Z)
+
+The token is not applied to every HTTPS remote a manifest can name. The service
+tracks a chosen token host: `WithGitTokenHost(host)` names it, and
+`service.New` defaults it to `github.com`. `openGitSource` compares the opened
+remote URL's hostname (case-insensitive; scheme, userinfo, path and port are
+ignored) with the chosen host and passes `Token` to the git adapter only on an
+exact host match. An empty chosen host matches nothing, so delivery fails
+closed.
+
+The CLI/MCP bootstrap reads `CREED_GIT_TOKEN_HOST` at Pull time, trims it, and
+falls back to `github.com` when it is unset, empty or whitespace-only. The same
+`WithGitToken`/`WithGitTokenHost` pair is used for the Pull call only; the base
+service remains token-free. A manifest that lists another HTTPS host as a
+remote or layer therefore opens that layer without the credential.
+
 ## Testing
 
 The cmd tests install a controlled go-git transport for the `https` scheme. It
-records the endpoint and `transport.AuthMethod` passed by the service and fails
-immediately without opening a socket. Tests cover CLI and MCP Pull with the
-environment unset, empty, whitespace-only and synthetic non-empty, plus
-non-Pull operations before and after Pull, and scan the disposable project tree
-for token leakage. No real credential or private remote is involved.
+records the endpoint and `transport.AuthMethod` passed by the service. For the
+two-host manifest tests the recorded session is served from a local bare
+repository through go-git's file transport, so both layers actually open while
+every credential selection is recorded before any byte is read; no socket or
+external remote is involved. Tests cover CLI and MCP Pull with the environment
+unset, empty, whitespace-only and synthetic non-empty, the github.com default,
+a manifest-only host receiving no token, a two-host manifest scoped to the
+chosen host for both surfaces, non-Pull operations before and after Pull, and a
+token-leak scan of the disposable project tree and output. No real credential or
+private remote is involved.

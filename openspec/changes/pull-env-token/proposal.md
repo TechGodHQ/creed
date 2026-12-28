@@ -28,3 +28,17 @@ field, persisted cache value, or operation parameter.
   reports, errors, generated schemas or synced output.
 - Offline tests observe the selected auth method through a controlled local
   transport; no real credential or private/external remote is used.
+
+## Amendment 2026-12-28Z — host-scoped token
+
+Shiv's ruling (Plane comment `30e39444-f17d-47c1-b503-64a449bc5c4c`) keeps the
+Pull-only lane but narrows where its token may travel: the token goes only to a
+host the person running Creed has chosen, never to a host that only the manifest
+names. The chosen mechanism is a second environment variable,
+`CREED_GIT_TOKEN_HOST`, with `github.com` as the default; the Go service API
+scopes the token with `WithGitTokenHost`.
+
+Every other HTTPS remote or layer in the same manifest is opened without the
+token. Acceptance adds a two-host manifest test through the controlled local
+transport for both CLI pull and the MCP pull path, proving the chosen host
+receives the token while the other host's connection carries no credential.

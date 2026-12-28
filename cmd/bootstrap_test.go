@@ -15,9 +15,11 @@ import (
 
 	gittransport "github.com/go-git/go-git/v5/plumbing/transport"
 	gitclient "github.com/go-git/go-git/v5/plumbing/transport/client"
+	gitfile "github.com/go-git/go-git/v5/plumbing/transport/file"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 
 	mcpserver "github.com/techgodhq/creed/internal/mcp"
+	"github.com/techgodhq/creed/internal/testutil/gitfixture"
 )
 
 const (
@@ -34,20 +36,47 @@ type transportCall struct {
 
 // recordingTransport is a controlled local go-git transport. It never opens a
 // socket: every fetch fails immediately after recording the endpoint and auth
-// method selected by the service bootstrap under test.
+// method selected by the service bootstrap under test. When a delegate and
+// per-host local repository map are configured, the session is served from a
+// local bare repository through the file transport instead of failing; this
+// lets a two-host manifest complete while every credential selection is
+// recorded before any byte is read.
 type recordingTransport struct {
-	mu    sync.Mutex
-	calls []transportCall
+	mu       sync.Mutex
+	calls    []transportCall
+	delegate gittransport.Transport
+	repos    map[string]string
 }
 
 func (r *recordingTransport) NewUploadPackSession(endpoint *gittransport.Endpoint, auth gittransport.AuthMethod) (gittransport.UploadPackSession, error) {
 	r.record(endpoint, auth)
-	return nil, errSyntheticTransport
+	if r.delegate == nil {
+		return nil, errSyntheticTransport
+	}
+	repo := r.repoFor(endpoint)
+	if repo == "" {
+		return nil, errSyntheticTransport
+	}
+	return r.delegate.NewUploadPackSession(&gittransport.Endpoint{Protocol: "file", Path: repo}, nil)
 }
 
 func (r *recordingTransport) NewReceivePackSession(endpoint *gittransport.Endpoint, auth gittransport.AuthMethod) (gittransport.ReceivePackSession, error) {
 	r.record(endpoint, auth)
-	return nil, errSyntheticTransport
+	if r.delegate == nil {
+		return nil, errSyntheticTransport
+	}
+	repo := r.repoFor(endpoint)
+	if repo == "" {
+		return nil, errSyntheticTransport
+	}
+	return r.delegate.NewReceivePackSession(&gittransport.Endpoint{Protocol: "file", Path: repo}, nil)
+}
+
+func (r *recordingTransport) repoFor(endpoint *gittransport.Endpoint) string {
+	if endpoint == nil {
+		return ""
+	}
+	return r.repos[endpoint.Host]
 }
 
 func (r *recordingTransport) record(endpoint *gittransport.Endpoint, auth gittransport.AuthMethod) {
@@ -87,7 +116,12 @@ func (r *recordingTransport) since(index int) []transportCall {
 
 func installRecordingTransport(t *testing.T) *recordingTransport {
 	t.Helper()
-	fake := &recordingTransport{}
+	return installRecordingTransportWithDelegate(t, nil, nil)
+}
+
+func installRecordingTransportWithDelegate(t *testing.T, delegate gittransport.Transport, repos map[string]string) *recordingTransport {
+	t.Helper()
+	fake := &recordingTransport{delegate: delegate, repos: repos}
 	for _, scheme := range []string{"http", "https", "ssh"} {
 		old, existed := gitclient.Protocols[scheme]
 		gitclient.InstallProtocol(scheme, fake)
@@ -153,6 +187,18 @@ func setTokenEnvironment(t *testing.T, value *string) {
 		return
 	}
 	t.Setenv(gitTokenEnvVar, *value)
+}
+
+func setTokenHostEnvironment(t *testing.T, value *string) {
+	t.Helper()
+	if value == nil {
+		t.Setenv(gitTokenHostEnvVar, "")
+		if err := os.Unsetenv(gitTokenHostEnvVar); err != nil {
+			t.Fatalf("unset %s: %v", gitTokenHostEnvVar, err)
+		}
+		return
+	}
+	t.Setenv(gitTokenHostEnvVar, *value)
 }
 
 func assertTreeDoesNotContain(t *testing.T, root, needle string) {
@@ -225,6 +271,8 @@ func TestCLIPullReadsEnvironmentTokenOnlyForPull(t *testing.T) {
 			project := writeGitSourceProject(t)
 			fake := installRecordingTransport(t)
 			setTokenEnvironment(t, tc.env)
+			chosenHost := "synthetic.invalid"
+			setTokenHostEnvironment(t, &chosenHost)
 
 			out, err := runRootCommandExpectingError(t, project, "pull")
 			if err == nil {
@@ -277,6 +325,8 @@ func TestCLIEnvTokenDoesNotLeakIntoNonPullOperations(t *testing.T) {
 	project := writeGitSourceProject(t)
 	fake := installRecordingTransport(t)
 	t.Setenv(gitTokenEnvVar, syntheticGitToken)
+	chosenHost := "synthetic.invalid"
+	setTokenHostEnvironment(t, &chosenHost)
 
 	if _, err := runRootCommandExpectingError(t, project, "sync"); err == nil {
 		t.Fatal("sync should fail against the synthetic transport")
@@ -335,6 +385,8 @@ func TestMCPPullReadsEnvironmentTokenOnlyForPull(t *testing.T) {
 			project := writeGitSourceProject(t)
 			fake := installRecordingTransport(t)
 			setTokenEnvironment(t, tc.env)
+			chosenHost := "synthetic.invalid"
+			setTokenHostEnvironment(t, &chosenHost)
 			var result mcpserver.CallResult
 			runMCPServe(t, project, func(server *mcpserver.Server) error {
 				var err error
@@ -363,6 +415,8 @@ func TestMCPEnvTokenDoesNotLeakIntoNonPullOperations(t *testing.T) {
 	project := writeGitSourceProject(t)
 	fake := installRecordingTransport(t)
 	t.Setenv(gitTokenEnvVar, syntheticGitToken)
+	chosenHost := "synthetic.invalid"
+	setTokenHostEnvironment(t, &chosenHost)
 
 	runMCPServe(t, project, func(server *mcpserver.Server) error {
 		if result, err := server.Call(context.Background(), "sync", json.RawMessage(`{}`)); err != nil || result.OK {
@@ -399,6 +453,200 @@ func TestMCPEnvTokenDoesNotLeakIntoNonPullOperations(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func runRootCommand(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	oldWd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("get cwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("chdir temp project: %v", err)
+	}
+	defer func() {
+		if err := os.Chdir(oldWd); err != nil {
+			t.Fatalf("restore cwd: %v", err)
+		}
+	}()
+
+	var out bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&out)
+	rootCmd.SetArgs(args)
+	defer func() {
+		rootCmd.SetOut(os.Stdout)
+		rootCmd.SetErr(os.Stderr)
+		rootCmd.SetArgs(nil)
+	}()
+
+	execErr := rootCmd.Execute()
+	return out.String(), execErr
+}
+
+func createLayerRepo(t *testing.T) string {
+	t.Helper()
+	bare := filepath.Join(t.TempDir(), "layer.git")
+	gitfixture.InitBare(t, bare)
+
+	work := t.TempDir()
+	gitfixture.Init(t, work)
+	gitfixture.Run(t, work, "config", "user.name", "Layer Fixture")
+	gitfixture.Run(t, work, "config", "user.email", "layer@example.invalid")
+	creedDir := filepath.Join(work, ".creed")
+	if err := os.MkdirAll(creedDir, 0o755); err != nil {
+		t.Fatalf("create layer .creed: %v", err)
+	}
+	manifest := "version: 1\ntargets: []\nskills: []\nconfig: []\n"
+	if err := os.WriteFile(filepath.Join(creedDir, "manifest.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write layer manifest: %v", err)
+	}
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "layer fixture")
+	gitfixture.Run(t, work, "push", bare, "HEAD:refs/heads/main")
+	return bare
+}
+
+func writeTwoHostProject(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	creedDir := filepath.Join(root, ".creed")
+	if err := os.MkdirAll(creedDir, 0o755); err != nil {
+		t.Fatalf("create .creed: %v", err)
+	}
+	manifest := `version: 1
+source:
+  type: layered
+  path: .creed
+  layers:
+    - name: chosen
+      type: git
+      path: .creed
+      remote: https://chosen.invalid/context.git
+    - name: other
+      type: git
+      path: .creed
+      remote: https://other.invalid/context.git
+targets:
+  - name: claude
+    enabled: true
+    output_dir: .
+`
+	if err := os.WriteFile(filepath.Join(creedDir, "manifest.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write two-host manifest: %v", err)
+	}
+	return root
+}
+
+func callsForHost(calls []transportCall, host string) []transportCall {
+	matched := make([]transportCall, 0, len(calls))
+	for _, call := range calls {
+		if strings.Contains(call.endpoint, host) {
+			matched = append(matched, call)
+		}
+	}
+	return matched
+}
+
+func TestCLIPullDefaultTokenHostIsGitHubOnly(t *testing.T) {
+	fake := installRecordingTransport(t)
+	t.Setenv(gitTokenEnvVar, syntheticGitToken)
+	setTokenHostEnvironment(t, nil)
+
+	githubProject := writeGitSourceProjectWithRemote(t, "https://github.com/synthetic/context.git")
+	if _, err := runRootCommand(t, githubProject, "pull"); err == nil {
+		t.Fatal("pull should fail against the synthetic transport")
+	}
+	if got := basicAuthPassword(t, fake.last(t).auth); got != syntheticGitToken {
+		t.Fatalf("default github.com pull auth token = %q, want %q", got, syntheticGitToken)
+	}
+
+	manifestProject := writeGitSourceProjectWithRemote(t, "https://manifest-only.invalid/context.git")
+	if _, err := runRootCommand(t, manifestProject, "pull"); err == nil {
+		t.Fatal("pull should fail against the synthetic transport")
+	}
+	if got := basicAuthPassword(t, fake.last(t).auth); got != "" {
+		t.Fatalf("manifest-only host received token %q, want none", got)
+	}
+}
+
+func TestCLITwoHostManifestScopesTokenToChosenHost(t *testing.T) {
+	chosenRepo := createLayerRepo(t)
+	otherRepo := createLayerRepo(t)
+	project := writeTwoHostProject(t)
+	fake := installRecordingTransportWithDelegate(t, gitfile.DefaultClient, map[string]string{
+		"chosen.invalid": chosenRepo,
+		"other.invalid":  otherRepo,
+	})
+	t.Setenv(gitTokenEnvVar, syntheticGitToken)
+	chosenHost := "chosen.invalid"
+	setTokenHostEnvironment(t, &chosenHost)
+
+	out, err := runRootCommand(t, project, "pull", "--dry-run")
+	if err != nil {
+		t.Fatalf("two-host dry-run pull failed: %v\n%s", err, out)
+	}
+	chosenCalls := callsForHost(fake.since(0), "chosen.invalid")
+	otherCalls := callsForHost(fake.since(0), "other.invalid")
+	if len(chosenCalls) == 0 || len(otherCalls) == 0 {
+		t.Fatalf("expected both hosts to be opened, got chosen=%d other=%d", len(chosenCalls), len(otherCalls))
+	}
+	for _, call := range chosenCalls {
+		if got := basicAuthPassword(t, call.auth); got != syntheticGitToken {
+			t.Fatalf("chosen host auth token = %q, want %q", got, syntheticGitToken)
+		}
+	}
+	for _, call := range otherCalls {
+		if got := basicAuthPassword(t, call.auth); got != "" {
+			t.Fatalf("other host received token %q, want none", got)
+		}
+	}
+	if strings.Contains(out, syntheticGitToken) {
+		t.Fatalf("synthetic token leaked into output: %q", out)
+	}
+	assertTreeDoesNotContain(t, project, syntheticGitToken)
+}
+
+func TestMCPTwoHostManifestScopesTokenToChosenHost(t *testing.T) {
+	chosenRepo := createLayerRepo(t)
+	otherRepo := createLayerRepo(t)
+	project := writeTwoHostProject(t)
+	fake := installRecordingTransportWithDelegate(t, gitfile.DefaultClient, map[string]string{
+		"chosen.invalid": chosenRepo,
+		"other.invalid":  otherRepo,
+	})
+	t.Setenv(gitTokenEnvVar, syntheticGitToken)
+	chosenHost := "chosen.invalid"
+	setTokenHostEnvironment(t, &chosenHost)
+
+	var result mcpserver.CallResult
+	runMCPServe(t, project, func(server *mcpserver.Server) error {
+		var err error
+		result, err = server.Call(context.Background(), "pull", json.RawMessage(`{"dry_run": true}`))
+		return err
+	})
+	if !result.OK {
+		t.Fatalf("MCP two-host dry-run pull failed: %+v", result)
+	}
+	chosenCalls := callsForHost(fake.since(0), "chosen.invalid")
+	otherCalls := callsForHost(fake.since(0), "other.invalid")
+	if len(chosenCalls) == 0 || len(otherCalls) == 0 {
+		t.Fatalf("expected both hosts to be opened, got chosen=%d other=%d", len(chosenCalls), len(otherCalls))
+	}
+	for _, call := range chosenCalls {
+		if got := basicAuthPassword(t, call.auth); got != syntheticGitToken {
+			t.Fatalf("chosen host auth token = %q, want %q", got, syntheticGitToken)
+		}
+	}
+	for _, call := range otherCalls {
+		if got := basicAuthPassword(t, call.auth); got != "" {
+			t.Fatalf("other host received token %q, want none", got)
+		}
+	}
+	if strings.Contains(result.Error, syntheticGitToken) {
+		t.Fatalf("synthetic token leaked into MCP error: %q", result.Error)
+	}
+	assertTreeDoesNotContain(t, project, syntheticGitToken)
 }
 
 func stringPtr(value string) *string {
