@@ -68,10 +68,17 @@ var ErrUnsupportedOperation = errors.New("unsupported operation")
 
 // Implementation is the default local-project implementation of Service.
 type Implementation struct {
-	root     string
-	token    string
-	cacheDir string
+	root      string
+	token     string
+	tokenHost string
+	cacheDir  string
 }
+
+// defaultGitTokenHost is the host that may receive the optional git token when
+// no explicit host has been chosen. It matches the ruling's example of a
+// github.com default: a manifest that names any other host never receives the
+// token.
+const defaultGitTokenHost = "github.com"
 
 var _ Service = (*Implementation)(nil)
 
@@ -83,6 +90,13 @@ func WithGitToken(token string) Option {
 	return func(s *Implementation) { s.token = token }
 }
 
+// WithGitTokenHost names the only host that may receive the optional token
+// configured by WithGitToken. Scheme, userinfo, path and port do not affect the
+// match; an empty host matches nothing, so token delivery fails closed.
+func WithGitTokenHost(host string) Option {
+	return func(s *Implementation) { s.tokenHost = host }
+}
+
 // WithCacheDir configures the git remote cache directory used by Pull.
 func WithCacheDir(cacheDir string) Option {
 	return func(s *Implementation) { s.cacheDir = cacheDir }
@@ -90,7 +104,7 @@ func WithCacheDir(cacheDir string) Option {
 
 // New creates a Service rooted at the given project directory.
 func New(root string, opts ...Option) *Implementation {
-	impl := &Implementation{root: root}
+	impl := &Implementation{root: root, tokenHost: defaultGitTokenHost}
 	for _, opt := range opts {
 		opt(impl)
 	}

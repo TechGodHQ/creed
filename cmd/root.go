@@ -3,7 +3,6 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/techgodhq/creed/internal/service"
 	"github.com/techgodhq/creed/internal/version"
 )
 
@@ -22,7 +21,7 @@ func Execute() error {
 func init() {
 	rootCmd.PersistentFlags().BoolP("verbose", "v", false, "verbose output")
 	rootCmd.SetVersionTemplate("creed {{.Version}}\n")
-	svc := service.New(".")
+	svc := newEnvTokenService(".")
 	registerGeneratedCommands(rootCmd, svc)
 	rootCmd.AddCommand(newMCPCommand(".", serveMCPStdio))
 }

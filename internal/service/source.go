@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"strings"
 
 	"github.com/techgodhq/creed/internal/adapters/gitremote"
 	"github.com/techgodhq/creed/internal/adapters/layered"
@@ -119,13 +121,31 @@ func (s *Implementation) openLayeredSource(layers []domain.SourceLayer, local po
 }
 
 func (s *Implementation) openGitSource(options gitremote.SourceOptions) (*gitremote.Source, func(), error) {
-	options.Token = s.token
+	if s.token != "" && hostMatchesTokenScope(options.RemoteURL, s.tokenHost) {
+		options.Token = s.token
+	}
 	options.CacheDir = s.cacheDir
 	remote := gitremote.NewSourceWithOptions(options)
 	if s.cacheDir == "" {
 		return remote, func() { _ = remote.Cleanup() }, nil
 	}
 	return remote, func() {}, nil
+}
+
+// hostMatchesTokenScope reports whether rawURL names exactly the chosen token
+// host. Scheme, userinfo, path and port do not affect the comparison; an empty
+// chosen host matches nothing so token delivery fails closed.
+func hostMatchesTokenScope(rawURL, chosenHost string) bool {
+	chosenHost = strings.ToLower(strings.TrimSpace(chosenHost))
+	if chosenHost == "" {
+		return false
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := parsed.Hostname()
+	return host != "" && strings.EqualFold(host, chosenHost)
 }
 
 func sourcePathOrDefault(path string) string {
